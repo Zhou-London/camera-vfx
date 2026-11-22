@@ -323,6 +323,36 @@ static void TestYuy2(const Scene& sc) {
     }
 }
 
+static void TestChangedRows(const Scene& sc) {
+    printf("Changed row band (YUY2 1920x1080)\n");
+    RepeatDetector d;
+    const Frame f0 = Render(sc, Fmt::YUY2, Params{});
+    {
+        Frame torn = f0;
+        constexpr int kFirst = 600, kLast = 663, kShiftBytes = 2;
+        for (int y = kFirst; y <= kLast; y++) {
+            uint8_t* row = torn.data.data() + torn.stride * y;
+            std::rotate(row, row + kShiftBytes, row + torn.rowBytes);
+        }
+        const RepeatCheck r = Pair(d, f0, torn, "rows 600-663 shifted by 2 bytes");
+        Expect(!r.repeat, "a band of misaligned rows -> not repeat");
+        Expect(r.firstChangedRow <= kFirst && r.firstChangedRow > kFirst - 16 && r.lastChangedRow >= kLast && r.lastChangedRow < kLast + 16,
+               "  ... changed rows %d-%d cover 600-663 to the 16-row band", r.firstChangedRow, r.lastChangedRow);
+    }
+    {
+        Params b;
+        Rng r(5);
+        for (int k = 0; k < 20; k++) b.glitches.push_back({(int)(r.Next() % 1920), (int)(r.Next() % 540) * 2});
+        const RepeatCheck c = Pair(d, f0, Render(sc, Fmt::YUY2, b), "20 isolated glitch samples");
+        Expect(c.firstChangedRow < 0, "scattered single samples -> no changed row band (%d-%d)", c.firstChangedRow, c.lastChangedRow);
+    }
+    {
+        Params b; b.sceneCut = true;
+        const RepeatCheck c = Pair(d, f0, Render(sc, Fmt::YUY2, b), "scene cut");
+        Expect(c.firstChangedRow == 0 && c.lastChangedRow == 1079, "full-frame change -> rows %d-%d", c.firstChangedRow, c.lastChangedRow);
+    }
+}
+
 static void TestExactness(const Scene& sc) {
     printf("Kernel vs scalar reference (all layouts, odd widths, padded and negative pitch)\n");
     struct Case { Fmt fmt; int w, h; int step; int extra; bool flip; const char* name; bool cut = false; };
@@ -397,6 +427,7 @@ static void TestOtherFormats(const Scene& sc) {
 int main() {
     const Scene sc(1920, 1080);
     TestYuy2(sc);
+    TestChangedRows(sc);
     TestOtherFormats(sc);
     TestExactness(sc);
     return check::Summary();

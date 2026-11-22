@@ -30,6 +30,7 @@ struct Options {
     int fgQuality = 0;
     int fgMultiplier = 2;
     double fgThresholdFps = 60;
+    bool fgCutDetect = false;
     bool detectRepeats = true;
     std::vector<double> contentRates;
     std::optional<int> repeatThreshold;

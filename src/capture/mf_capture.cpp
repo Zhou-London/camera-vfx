@@ -402,6 +402,9 @@ void MfCapture::Analyse(const BYTE* top, LONG pitch, RawFrame& f) {
         const RepeatCheck check = repeat_.Check(top, pitch);
         f.repeat = check.repeat;
         f.repeatCheckMs = (float)check.costMs;
+        f.changedFrac = check.compared ? (float)((double)check.changed / (double)check.compared) : 0.f;
+        f.changedRowFirst = check.firstChangedRow;
+        f.changedRowLast = check.lastChangedRow;
     }
 }
 

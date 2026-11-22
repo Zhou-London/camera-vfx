@@ -1,4 +1,5 @@
 #pragma once
+#include "glitch_detector.h"
 #include "mf_capture.h"
 #include "synthetic_source.h"
 #include "../gfx/color_convert.h"
@@ -42,6 +43,7 @@ public:
     uint64_t Repeats() const { return repeats_; }
     uint64_t Drops() const { return capture_ ? capture_->DroppedFrames() : 0; }
     uint64_t Incomplete() const { return capture_ ? capture_->IncompleteFrames() : 0; }
+    uint64_t Suspects() const { return suspects_; }
 
 private:
     void Reset(const CaptureMode& mode);
@@ -50,6 +52,8 @@ private:
     SourceFrame& NextSlot() { return store_[nextSlot_]; }
     void Commit(SourceFrame& f, int64_t n, int64_t sampleQpc, int64_t arrivalQpc, int64_t uploadedQpc);
     void Repeat(int64_t n, int64_t readyQpc);
+    void CheckGlitch(const RawFrame& f);
+    void SaveSuspect(const SuspectPair& s);
 
     Device& dev_;
     StatBook& stats_;
@@ -63,6 +67,9 @@ private:
     std::vector<SourceEvent> events_;
     bool detectRepeats_ = false;
     uint64_t repeats_ = 0;
+    GlitchDetector glitch_;
+    uint64_t suspects_ = 0;
+    int savedSuspects_ = 0;
     uint64_t lastSeq_ = 0;
     bool contentLost_ = false;
     int64_t lastArrival_ = 0;

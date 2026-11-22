@@ -357,11 +357,11 @@ bool VfxImpl::LoadFg(int quality) {
     VFX_CHECK(NvVFX_SetU32(fg.handle, NVVFX_INPUT_WIDTH, cfg.srcW));
     VFX_CHECK(NvVFX_SetU32(fg.handle, NVVFX_INPUT_HEIGHT, cfg.srcH));
     VFX_CHECK(NvVFX_SetU32(fg.handle, NVVFX_MODE, (unsigned)quality));
-    VFX_CHECK(NvVFX_SetU32(fg.handle, kParamAutoShotChange, 1u));
+    VFX_CHECK(NvVFX_SetU32(fg.handle, kParamAutoShotChange, cfg.fgCutDetect ? 1u : 0u));
     const int64_t t0 = Qpc::Now();
     VFX_CHECK(NvVFX_Load(fg.handle));
     fgLoadMs = Qpc::ToMs(Qpc::Now() - t0);
-    LOGI("VFX VideoFrameGeneration loaded (quality %d) in %.0f ms", quality, fgLoadMs);
+    LOGI("VFX VideoFrameGeneration loaded (quality %d, scene cut detection %s) in %.0f ms", quality, cfg.fgCutDetect ? "on" : "off", fgLoadMs);
     VFX_CHECK(NvVFX_SetImage(fg.handle, NVVFX_OUTPUT_IMAGE, &fgOut));
     VFX_CHECK(NvVFX_SetU32(fg.handle, kParamFrameMultiplier, kFgExplicitTimestepMultiplier));
     fgQuality = quality;

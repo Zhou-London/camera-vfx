@@ -13,6 +13,7 @@ constexpr int kTileSamples = 64;
 constexpr int kTileImageRows = 16;
 constexpr size_t kSimdAlign = 64;
 constexpr size_t kLaneBytesPerTile = 32;
+constexpr uint64_t kChangedBandDivisor = 256;
 
 struct Job {
     const uint8_t* row;
@@ -32,6 +33,7 @@ struct Job {
 struct Counts {
     uint64_t changed = 0;
     uint32_t maxTile = 0;
+    int firstBand = -1, lastBand = -1;
 };
 
 inline void AddTile(uint32_t changed, Counts& c) {
@@ -111,12 +113,21 @@ Counts Compare(const Job& j) {
         }
         tailChanged += ScalarTail<High16>(row, ref, copy, i, j.samples, j.threshold);
         if ((y + 1) % j.bandRows == 0 || y + 1 == j.rows) {
+            uint64_t bandChanged = tailChanged;
             for (int t = 0; t < j.tileCols; t++) {
-                AddTile(SumBytes(_mm256_load_si256(lanes + t)), c);
+                const uint32_t tile = SumBytes(_mm256_load_si256(lanes + t));
+                AddTile(tile, c);
+                bandChanged += tile;
                 _mm256_store_si256(lanes + t, _mm256_setzero_si256());
             }
             AddTile(tailChanged, c);
             tailChanged = 0;
+            const uint64_t bandSamples = (uint64_t)j.samples * (uint64_t)(y % j.bandRows + 1);
+            if (bandChanged * kChangedBandDivisor > bandSamples) {
+                const int band = y / j.bandRows;
+                if (c.firstBand < 0) c.firstBand = band;
+                c.lastBand = band;
+            }
         }
     }
     _mm256_zeroupper();
@@ -129,6 +140,7 @@ void RepeatDetector::Configure(DiffLayout layout, int rowBytes, int rows, const 
     layout_ = layout;
     cfg_ = cfg;
     samplesPerRow_ = layout == DiffLayout::HighBytes16 ? rowBytes / 2 : rowBytes;
+    imageRows_ = rows;
     comparedRows_ = (rows + cfg.rowStep - 1) / cfg.rowStep;
     bandRows_ = std::max(1, kTileImageRows / cfg.rowStep);
     copyStride_ = ((size_t)samplesPerRow_ + kSimdAlign - 1) & ~(kSimdAlign - 1);
@@ -166,6 +178,11 @@ RepeatCheck RepeatDetector::Check(const uint8_t* top, ptrdiff_t pitch) {
     if (haveReference_) {
         r.changed = counts.changed;
         r.maxTileChanged = counts.maxTile;
+        if (counts.firstBand >= 0) {
+            const int bandImageRows = bandRows_ * cfg_.rowStep;
+            r.firstChangedRow = counts.firstBand * bandImageRows;
+            r.lastChangedRow = std::min(imageRows_, (counts.lastBand + 1) * bandImageRows) - 1;
+        }
         r.repeat = (double)counts.changed <= cfg_.maxChangedFrac * (double)r.compared &&
                    (!cfg_.maxTileChanged || counts.maxTile <= *cfg_.maxTileChanged);
     } else {

@@ -115,6 +115,7 @@ bool App::BuildVfx() {
     VfxChain::Config c;
     c.fg = options_.fg;
     c.fgQuality = options_.fgQuality;
+    c.fgCutDetect = options_.fgCutDetect;
     c.sr = options_.sr;
     c.srQuality = options_.srQuality;
     c.hdr = options_.hdr;

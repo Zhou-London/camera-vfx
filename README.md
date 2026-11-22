@@ -78,6 +78,7 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 | `fg-quality` | `low` `medium` `high`（`low`） | 1080p 下约 1.1 / 2.5 / 6.9 ms |
 | `fg-multiplier` | `1..4`（`2`） | VRR 下低于门槛的内容 × 倍数 |
 | `fg-threshold` | 帧率（`60`） | 内容帧率达到它就原样显示；`0` = 总是补帧 |
+| `fg-cut-detect` | 开关（关） | 让补帧自己检测切镜头，切点处重复真实帧；大幅运动时也会误判，误判处退回内容帧率（看起来像掉帧） |
 | `content-rates` | `auto` 或列表（`auto`） | 信号里可能的内容帧率，PS5 在 60 Hz 下用 `60,30` |
 | `sr` | 开关（关） | Maxine 超分 |
 | `sr-quality` | `low`…`ultra`、`hb-low`…`hb-ultra`、`streaming-medium`、`streaming-ultra` 等（`streaming-medium`） | 超分档位；干净信号用 `hb-*` |
@@ -116,10 +117,11 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 
 ## 测量与测试
 
+* 坏帧检测：内容帧率稳定（如 60 Hz 信号里的 30 fps）时，每个内容帧应该原样出现两次。如果采集卡送来的原始数据里，本该重复的那一帧却有成片的行变了，节奏前后又没乱，就记一条 `capture: suspect frame` 警告，状态行计入 `suspect`，并把这对帧存成 PNG 到 `logs\suspect-frames\`（每次运行最多 8 对，文件夹只保留最新 64 张）。比对的是 CPU 收到的原始字节，在任何 GPU 处理之前，所以报出来就说明数据从采集卡过来时已经坏了；内容是 60 fps 时没有可比的重复帧，查不出来。
 * `--csv 文件`：逐帧时间记录；`--report-detail`：每次状态都打印分段 p50 / p99 表。指标定义见 [DESIGN.md](docs/DESIGN.md)。
 * `tools/bench.sh [秒数]`（Git Bash）：依次跑直通、补帧、全链路等配置，结果写到 `out/bench/`。exe 位置可用 `CAMERAVFX_EXE` 指定。
 * HDMI 回环：`--timecode` 在画面顶部画时间码条，把显卡输出接回采集卡，加 `--decode-timecode` 即得到上屏到采集的延迟。`--marker` 画一个闪烁方块，供光电二极管或慢动作拍摄校准。
-* `ctest --preset release`：`pacing_test`（出帧节奏仿真）、`startup_test`（真实开机过程回归）、`repeat_test`（重复帧检测）、`log_test`（异步日志）。
+* `ctest --preset release`：`pacing_test`（出帧节奏仿真）、`startup_test`（真实开机过程回归）、`repeat_test`（重复帧检测）、`glitch_test`（坏帧检测）、`log_test`（异步日志）。
 * `CameraVFX.exe --selftest`：补帧画质对真值的 PSNR、超分 / TrueHDR 耗时、HDR 通道顺序、时间码编解码，不需要采集卡。
 * `audio_test`：对真实音频设备测试；`tui_demo`：表盘演示。
 

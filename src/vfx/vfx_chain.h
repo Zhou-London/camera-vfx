@@ -31,6 +31,7 @@ public:
     struct Config {
         bool fg = false;
         int fgQuality = 0;
+        bool fgCutDetect = false;
         bool sr = false;
         int srQuality = 0;
         bool hdr = false;

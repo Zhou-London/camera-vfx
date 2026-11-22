@@ -20,6 +20,7 @@ struct RepeatCheck {
     uint64_t changed = 0;
     uint64_t compared = 0;
     uint32_t maxTileChanged = 0;
+    int firstChangedRow = -1, lastChangedRow = -1;
     double costMs = 0;
 };
 
@@ -37,6 +38,7 @@ private:
     size_t laneBytes_ = 0;
     size_t copyStride_ = 0;
     int samplesPerRow_ = 0;
+    int imageRows_ = 0;
     int comparedRows_ = 0;
     int bandRows_ = 1;
     int tileCols_ = 0;

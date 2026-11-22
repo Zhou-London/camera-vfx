@@ -47,6 +47,8 @@ struct RawFrame {
     std::optional<uint32_t> timecode;
     bool repeat = false;
     float repeatCheckMs = 0;
+    float changedFrac = 0;
+    int changedRowFirst = -1, changedRowLast = -1;
 };
 
 class MfCapture {

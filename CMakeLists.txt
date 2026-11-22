@@ -30,6 +30,7 @@ add_library(cameravfx_core STATIC
   src/audio/audio_monitor.cpp
   src/capture/frame_diff.cpp
   src/capture/frame_source.cpp
+  src/capture/glitch_detector.cpp
   src/capture/mf_capture.cpp
   src/capture/synthetic_source.cpp
   src/capture/timecode.cpp
@@ -37,6 +38,7 @@ add_library(cameravfx_core STATIC
   src/gfx/color_convert.cpp
   src/gfx/device.cpp
   src/gfx/gpu_profiler.cpp
+  src/gfx/png_dump.cpp
   src/pacing/cadence.cpp
   src/pacing/clocks.cpp
   src/pacing/lead.cpp
@@ -55,7 +57,7 @@ target_include_directories(cameravfx_core PUBLIC src third_party/nvvfx/include)
 target_compile_definitions(cameravfx_core PUBLIC _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(cameravfx_core PUBLIC
   ftxui::component ftxui::dom ftxui::screen
-  d3d11 dxgi d3dcompiler mfplat mf mfreadwrite mfuuid ole32 shlwapi winmm user32 avrt cfgmgr32)
+  d3d11 dxgi d3dcompiler mfplat mf mfreadwrite mfuuid ole32 shlwapi windowscodecs winmm user32 avrt cfgmgr32)
 
 add_executable(CameraVFX src/main.cpp)
 target_link_libraries(CameraVFX PRIVATE cameravfx_core)
@@ -95,7 +97,7 @@ install(FILES CameraVFX.ini DESTINATION .)
 install(DIRECTORY "${CAMERAVFX_VFX_RUNTIME_DIR}/" DESTINATION nvvfx_runtime)
 
 enable_testing()
-foreach(test pacing_test startup_test repeat_test log_test)
+foreach(test pacing_test startup_test repeat_test glitch_test log_test)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE cameravfx_core)
   add_test(NAME ${test} COMMAND ${test})

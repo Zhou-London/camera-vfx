@@ -103,6 +103,7 @@ std::string App::StatusLine(const std::optional<MeasuredLatency>& latency) const
     if (const std::optional<Percentiles> gpu = stats_.Get(stat::kVfxGpuTotal)) line += std::format(" | gpu {:.2f}/{:.2f} ms", gpu->p50, gpu->p99);
     line += std::format(" | late {} hold {} drop {}", pacer_.LateCount(), pacer_.HoldCount(), source_.Drops());
     if (source_.Incomplete()) line += std::format(" incomplete {}", source_.Incomplete());
+    if (source_.Suspects()) line += std::format(" suspect {}", source_.Suspects());
     if (tearGuards_) line += std::format(" tear-guard {}", tearGuards_);
     if (mode_ == PaceMode::Fixed) line += std::format(" miss {}", monitor_.MissedVblanks());
     if (audio_.Running()) {
@@ -152,11 +153,12 @@ void App::WarnSlowOutput() {
 void App::PrintDetail(bool fileOnly) {
     const std::string head = std::format(
         "---- {:.1f}s  mode={} fg={}{} sr={}{} hdr={} | src {:.3f} Hz (jit {:.2f} ms) content Pc={:.2f} x{} disp {:.3f} Hz (jit {:.2f} ms) | "
-        "D={:.2f} ms minslack={:.2f} lead={:.2f} late={} hold={} missed={} gpubusy={} drops={} incomplete={} repeats={} tearguard={}",
+        "D={:.2f} ms minslack={:.2f} lead={:.2f} late={} hold={} missed={} gpubusy={} drops={} incomplete={} suspect={} repeats={} tearguard={}",
         Qpc::ToSec(Qpc::Now() - startQpc_), ModeLabel(), options_.fg ? "on" : "off", fgOn_ ? "" : " (off)", options_.sr ? "on" : "off",
         srOn_ ? "" : " (off)", options_.hdr ? "on" : "off", pacer_.SignalHz(), pacer_.SignalJitterMs(), pacer_.ContentPeriod(), pacer_.Multiplier(),
         vsync_.MeasuredHz(), vsync_.JitterMs(), pacer_.DelayMs(), pacer_.MinSlackMs(), lead_.LeadMs(), pacer_.LateCount(), pacer_.HoldCount(),
-        monitor_.MissedVblanks(), gpuBusyAtPresent_, source_.Drops(), source_.Incomplete(), source_.Repeats(), tearGuards_);
+        monitor_.MissedVblanks(), gpuBusyAtPresent_, source_.Drops(), source_.Incomplete(), source_.Suspects(), source_.Repeats(),
+        tearGuards_);
     if (fileOnly) LogToFileOnly(LogLevel::Info, "%s\n%s", head.c_str(), stats_.Report().c_str());
     else LOGI("%s\n%s", head.c_str(), stats_.Report().c_str());
 }
