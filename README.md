@@ -89,6 +89,8 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 | `mode` | `auto` `vrr` `fixed` `passthrough`（`auto`） | 出帧方式；`auto` 探测显示器是否 VRR |
 | `monitor` | 序号（`0`） | 输出到哪个显示器 |
 | `ui` | `auto` `tui` `plain`（`auto`） | 终端表盘或纯文本日志；不是交互式控制台（输出被重定向）时 `tui` 也用纯文本 |
+| `log` | `auto` `off` 或文件路径（`auto`） | 日志文件；`auto` 每次运行写到 exe 旁边的 `logs\CameraVFX-日期-时间.log`，只保留最新 30 个 |
+| `report` | 秒数（`2`） | 状态行间隔：纯文本模式打印到控制台，表盘模式只写进日志文件；`0` = 只在退出时 |
 
 仓库里的 `CameraVFX.ini` 打开了补帧 high ×2（门槛 60，内容帧率 60,30）和超分 hb-ultra，出帧方式 vrr。
 

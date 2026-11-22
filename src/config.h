@@ -64,7 +64,7 @@ struct Options {
 
     UiMode ui = UiMode::Auto;
     LogLevel logLevel = LogLevel::Info;
-    std::string log;
+    std::string log = "auto";
     double reportSec = 2;
     bool reportDetail = false;
     double warmupSec = 6;

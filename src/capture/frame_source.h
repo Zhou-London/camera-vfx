@@ -41,6 +41,7 @@ public:
     const ColorSpec& Color() const { return converter_.Color(); }
     uint64_t Repeats() const { return repeats_; }
     uint64_t Drops() const { return capture_ ? capture_->DroppedFrames() : 0; }
+    uint64_t Incomplete() const { return capture_ ? capture_->IncompleteFrames() : 0; }
 
 private:
     void Reset(const CaptureMode& mode);

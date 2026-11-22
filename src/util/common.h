@@ -34,6 +34,7 @@ void SetLogLevel(LogLevel lvl);
 void SetLogFile(const std::string& utf8Path);
 void SetLogConsole(bool enabled);
 void Log(LogLevel lvl, const char* fmt, ...);
+void LogToFileOnly(LogLevel lvl, const char* fmt, ...);
 bool LogFlush(int timeoutMs = 500);
 void LogShutdown();
 

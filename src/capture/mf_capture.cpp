@@ -317,10 +317,11 @@ void MfCapture::Publish(IMFSample* sample, LONGLONG timestamp, int64_t arrival) 
     Slot& slot = slots_[f.slot];
     {
         std::lock_guard lock(slot.lock);
-        if (!Upload(sample, slot, f)) {
+        const UploadResult result = Upload(sample, slot, f);
+        if (result != UploadResult::Ok) {
             slot.seq = 0;
             repeat_.Reset();
-            LOG_EVERY_MS(LogLevel::Warn, 1000, "capture: frame upload failed");
+            if (result == UploadResult::Failed) LOG_EVERY_MS(LogLevel::Warn, 1000, "capture: frame upload failed");
             return;
         }
         slot.seq = f.seq;
@@ -334,19 +335,45 @@ void MfCapture::Publish(IMFSample* sample, LONGLONG timestamp, int64_t arrival) 
     SetEvent(frameEvent_);
 }
 
-bool MfCapture::Upload(IMFSample* sample, Slot& slot, RawFrame& f) {
+size_t MfCapture::FrameBytes(LONG pitch) const {
+    size_t packed = 0;
+    UINT rows = 0;
+    for (const PlaneLayout& layout : planes_) {
+        packed += (size_t)layout.RowBytes() * layout.rows;
+        rows += layout.rows;
+    }
+    return std::min(packed, (size_t)std::abs(pitch) * (rows - 1) + planes_.back().RowBytes());
+}
+
+MfCapture::UploadResult MfCapture::Upload(IMFSample* sample, Slot& slot, RawFrame& f) {
     ComPtr<IMFMediaBuffer> buffer;
-    if (FAILED(sample->GetBufferByIndex(0, &buffer))) return false;
+    if (FAILED(sample->GetBufferByIndex(0, &buffer))) return UploadResult::Failed;
     ComPtr<IMF2DBuffer> buffer2d;
     const bool is2d = SUCCEEDED(buffer.As(&buffer2d));
     BYTE* top = nullptr;
     LONG pitch = info_.stride;
-    if (FAILED(is2d ? buffer2d->Lock2D(&top, &pitch) : buffer->Lock(&top, nullptr, nullptr))) return false;
+    if (FAILED(is2d ? buffer2d->Lock2D(&top, &pitch) : buffer->Lock(&top, nullptr, nullptr))) return UploadResult::Failed;
+    auto unlock = [&] { if (is2d) buffer2d->Unlock2D(); else buffer->Unlock(); };
+
+    DWORD length = 0;
+    const size_t needed = FrameBytes(pitch);
+    if (SUCCEEDED(buffer->GetCurrentLength(&length)) && length) {
+        if (length >= needed) {
+            sawCompleteFrame_ = true;
+        } else if (sawCompleteFrame_) {
+            unlock();
+            const uint64_t count = ++incomplete_;
+            LOG_EVERY_MS(LogLevel::Warn, 1000, "capture: incomplete frame dropped (%lu of %zu bytes; %llu so far)", (unsigned long)length, needed,
+                         (unsigned long long)count);
+            return UploadResult::Incomplete;
+        }
+    }
+
     if (!is2d && pitch < 0) top += (size_t)(-pitch) * (info_.mode.height - 1);
     const bool copied = CopyPlanes(top, pitch, slot);
     if (copied) Analyse(top, pitch, f);
-    if (is2d) buffer2d->Unlock2D(); else buffer->Unlock();
-    return copied;
+    unlock();
+    return copied ? UploadResult::Ok : UploadResult::Failed;
 }
 
 bool MfCapture::CopyPlanes(const BYTE* top, LONG pitch, Slot& slot) {

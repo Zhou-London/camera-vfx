@@ -1,7 +1,10 @@
 #include "app.h"
 #include "selftest.h"
 #include <avrt.h>
+#include <algorithm>
 #include <exception>
+#include <filesystem>
+#include <vector>
 #include <timeapi.h>
 
 using namespace cameravfx;
@@ -62,14 +65,45 @@ private:
     HANDLE mmcssTask_ = nullptr;
 };
 
+constexpr size_t kKeptAutoLogs = 30;
+
+std::string AutoLogPath() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(ExeDir()) / L"logs";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::vector<fs::path> old;
+    for (const fs::directory_entry& e : fs::directory_iterator(dir, ec)) {
+        const std::wstring name = e.path().filename().wstring();
+        if (e.is_regular_file(ec) && name.starts_with(L"CameraVFX-") && name.ends_with(L".log")) old.push_back(e.path());
+    }
+    std::sort(old.begin(), old.end());
+    for (size_t i = 0; i + kKeptAutoLogs <= old.size(); i++) fs::remove(old[i], ec);
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    wchar_t name[64];
+    swprintf_s(name, L"CameraVFX-%04u%02u%02u-%02u%02u%02u.log", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    return WideToUtf8((dir / name).c_str());
+}
+
+void OpenLogFile(const Options& o) {
+    const std::string mode = Lower(o.log);
+    if (mode.empty() || mode == "off" || mode == "none") return;
+    const std::string path = mode == "auto" ? AutoLogPath() : o.log;
+    SetLogFile(path);
+    LOGI("log file: %s", path.c_str());
+    if (!o.config.empty()) LogToFileOnly(LogLevel::Info, "config: %s", o.config.c_str());
+}
+
 int RunWithOptions(const Options& o) {
     SetLogLevel(o.logLevel);
-    if (!o.log.empty()) SetLogFile(o.log);
     if (o.list) {
+        if (Lower(o.log) != "auto") OpenLogFile(o);
         MfCapture::ListDevices();
         AudioMonitor::ListDevices();
         return kExitOk;
     }
+    OpenLogFile(o);
     if (o.selftest) return RunSelfTest(o) ? kExitOk : kExitError;
     App app(o);
     if (!app.Init(GetModuleHandleW(nullptr))) {

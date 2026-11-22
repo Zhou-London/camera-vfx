@@ -450,8 +450,8 @@ const std::vector<OptionDef>& Table() {
         {"log-level", "debug|info|warn|error", kLogging, "console and file log level",
          Choice(&Options::logLevel, std::vector<std::pair<const char*, LogLevel>>{
                                         {"debug", LogLevel::Debug}, {"info", LogLevel::Info}, {"warn", LogLevel::Warn}, {"error", LogLevel::Error}})},
-        {"log", "FILE", kLogging, "also write the log to FILE", Text(&Options::log)},
-        {"report", "SEC", kLogging, "plain console: log the status every SEC seconds (0: only at exit)", Number(&Options::reportSec, 0, 3600)},
+        {"log", "auto|off|FILE", kLogging, "write the log to a file (auto: logs\\CameraVFX-<date>-<time>.log next to CameraVFX.exe, the newest 30 kept)", Text(&Options::log)},
+        {"report", "SEC", kLogging, "log the status every SEC seconds: on the plain console, and to the log file under the dashboard (0: only at exit)", Number(&Options::reportSec, 0, 3600)},
         {"report-detail", kNoneArg, kLogging, "print the per-stage p50/p99 table with every report", Switch(&Options::reportDetail)},
         {"warmup", "SEC", kLogging, "reset the statistics once after SEC seconds", Number(&Options::warmupSec, 0, 3600)},
         {"duration", "SEC", kLogging, "run for SEC seconds, then exit (0: until esc)", Number(&Options::durationSec, 0, kMaxSeconds)},

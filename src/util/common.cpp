@@ -27,7 +27,7 @@ struct RecordHeader {
     uint32_t recordBytes;
     uint16_t messageBytes;
     uint8_t level;
-    uint8_t unused;
+    uint8_t fileOnly;
     double timeSec;
 };
 static_assert(sizeof(RecordHeader) == 16);
@@ -261,10 +261,10 @@ bool LogFileOpen() {
     return open;
 }
 
-void WriteSync(int level, double t, const char* msg, size_t len) {
+void WriteSync(int level, double t, const char* msg, size_t len, bool fileOnly) {
     OutBufs o;
-    AppendRecord(o, level, t, msg, len, g_consoleOn.load(std::memory_order_relaxed), LogFileOpen());
-    if (g_sinkSet.load() && !t_inSink) {
+    AppendRecord(o, level, t, msg, len, !fileOnly && g_consoleOn.load(std::memory_order_relaxed), LogFileOpen());
+    if (!fileOnly && g_sinkSet.load() && !t_inSink) {
         AcquireSRWLockExclusive(&g_sinkLock);
         CallSinkLocked(level, t, msg, len);
         ReleaseSRWLockExclusive(&g_sinkLock);
@@ -283,7 +283,7 @@ void WaitFinalDrain() {
 
 enum class EnqueueResult { Queued, Dropped, Closed };
 
-EnqueueResult Enqueue(int level, double t, const char* msg, size_t len) {
+EnqueueResult Enqueue(int level, double t, const char* msg, size_t len, bool fileOnly) {
     const uint32_t need = RecordBytesFor(len);
     bool wake = false;
     EnqueueResult r = EnqueueResult::Queued;
@@ -307,7 +307,7 @@ EnqueueResult Enqueue(int level, double t, const char* msg, size_t len) {
                 off = 0;
             }
             RecordHeader* h = reinterpret_cast<RecordHeader*>(g_ring + off);
-            h->recordBytes = need; h->messageBytes = (uint16_t)len; h->level = (uint8_t)level; h->unused = 0; h->timeSec = t;
+            h->recordBytes = need; h->messageBytes = (uint16_t)len; h->level = (uint8_t)level; h->fileOnly = fileOnly; h->timeSec = t;
             memcpy(h + 1, msg, len);
             g_head += need;
             if (!g_wakeSent && (level >= (int)LogLevel::Warn || used + padding + need > kRingBytes / 8)) {
@@ -342,8 +342,8 @@ void DrainOnce(OutBufs& o, bool forceFlush) {
         const RecordHeader* h = reinterpret_cast<const RecordHeader*>(g_ring + (pos & (kRingBytes - 1)));
         if (h->level != kPaddingLevel) {
             const char* msg = reinterpret_cast<const char*>(h + 1);
-            AppendRecord(o, h->level, h->timeSec, msg, h->messageBytes, toConsole, toFile);
-            if (sink) CallSinkLocked(h->level, h->timeSec, msg, h->messageBytes);
+            AppendRecord(o, h->level, h->timeSec, msg, h->messageBytes, toConsole && !h->fileOnly, toFile);
+            if (sink && !h->fileOnly) CallSinkLocked(h->level, h->timeSec, msg, h->messageBytes);
         }
         pos += h->recordBytes;
         if (pos - released >= kRingBytes / 8 && pos < head) {
@@ -439,7 +439,7 @@ void StartWriter() {
     ReleaseSRWLockExclusive(&g_lifeLock);
 }
 
-void Write(LogLevel lvl, const char* fmt, va_list ap) {
+void Write(LogLevel lvl, bool fileOnly, const char* fmt, va_list ap) {
     const double t = LogTimeSec();
     char stackBuf[kStackMessageBytes];
     char* msg = stackBuf;
@@ -462,9 +462,9 @@ void Write(LogLevel lvl, const char* fmt, va_list ap) {
     va_end(ap2);
 
     if (g_state.load(std::memory_order_acquire) == WriterState::NotStarted) StartWriter();
-    if (Enqueue((int)lvl, t, msg, (size_t)n) == EnqueueResult::Closed) {
+    if (Enqueue((int)lvl, t, msg, (size_t)n, fileOnly) == EnqueueResult::Closed) {
         if (!t_inSink) WaitFinalDrain();
-        WriteSync((int)lvl, t, msg, (size_t)n);
+        WriteSync((int)lvl, t, msg, (size_t)n, fileOnly);
     }
 }
 
@@ -518,7 +518,15 @@ void Log(LogLevel lvl, const char* fmt, ...) {
     if (!LogEnabled(lvl)) return;
     va_list ap;
     va_start(ap, fmt);
-    Write(lvl, fmt, ap);
+    Write(lvl, false, fmt, ap);
+    va_end(ap);
+}
+
+void LogToFileOnly(LogLevel lvl, const char* fmt, ...) {
+    if (!LogEnabled(lvl) || !LogFileOpen()) return;
+    va_list ap;
+    va_start(ap, fmt);
+    Write(lvl, true, fmt, ap);
     va_end(ap);
 }
 

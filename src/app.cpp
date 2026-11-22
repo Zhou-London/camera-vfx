@@ -434,6 +434,7 @@ void App::Render(const OutputSlot& slot) {
     const HRESULT hr = presenter_.Present(slot.syncInterval);
     haveSlot_ = false;
     if (FAILED(hr)) return;
+    if (slot.presentAt) lastTearingPresent_ = slot.syncInterval == 0 ? presentCall : 0;
     stats_.Add("present.call_ms", Qpc::ToMs(Qpc::Now() - presentCall));
     const PresentedFrame f = DescribePresented(slot, *a, b, generated, submitted, presentCall);
     monitor_.OnPresented(f);
@@ -471,7 +472,16 @@ void App::HoldPresent(const OutputSlot& slot) {
     ID3D11DeviceContext4* ctx = dev_.Context();
     ctx->Flush();
     if (Qpc::Now() > slot.presentAt) stats_.Add("present.late_ms", Qpc::ToMs(Qpc::Now() - slot.presentAt));
-    sleeper_.SleepUntil(slot.presentAt, kPresentHoldSpinMs);
+    int64_t presentAt = slot.presentAt;
+    if (slot.syncInterval == 0 && lastTearingPresent_) {
+        const int64_t tearFree = lastTearingPresent_ + Qpc::FromMs(1000.0 / presenter_.RefreshHz());
+        if (tearFree > std::max(presentAt, Qpc::Now())) {
+            stats_.Add("present.tear_guard_ms", Qpc::ToMs(tearFree - std::max(presentAt, Qpc::Now())));
+            tearGuards_++;
+            presentAt = tearFree;
+        }
+    }
+    sleeper_.SleepUntil(presentAt, kPresentHoldSpinMs);
     BOOL done = FALSE;
     const bool gpuBusy = ctx->GetData(frameDone_.Get(), &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK || !done;
     if (!gpuBusy) return;

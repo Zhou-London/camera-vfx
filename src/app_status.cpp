@@ -63,6 +63,11 @@ void App::Report(int64_t now, bool final) {
     WarnSlowOutput();
     if (final || (options_.reportDetail && !tui_)) PrintDetail();
     if (!tui_ && (final || options_.reportSec > 0)) LOGI("%s", StatusLine(latency).c_str());
+    if (tui_ && !final && options_.reportSec > 0 && now - lastFileReport_ >= Qpc::FromMs(options_.reportSec * 1000.0)) {
+        lastFileReport_ = now;
+        if (options_.reportDetail) PrintDetail(true);
+        LogToFileOnly(LogLevel::Info, "%s", StatusLine(latency).c_str());
+    }
 
     std::string title = "CameraVFX | " + ModeLabel();
     if (mode_ == PaceMode::Vrr) title += std::format(" x{}", pacer_.Multiplier());
@@ -97,6 +102,8 @@ std::string App::StatusLine(const std::optional<MeasuredLatency>& latency) const
     if (mode_ != PaceMode::Passthrough) line += std::format(" | D {:.1f} lead {:.1f}", pacer_.DelayMs(), lead_.LeadMs());
     if (const std::optional<Percentiles> gpu = stats_.Get(stat::kVfxGpuTotal)) line += std::format(" | gpu {:.2f}/{:.2f} ms", gpu->p50, gpu->p99);
     line += std::format(" | late {} hold {} drop {}", pacer_.LateCount(), pacer_.HoldCount(), source_.Drops());
+    if (source_.Incomplete()) line += std::format(" incomplete {}", source_.Incomplete());
+    if (tearGuards_) line += std::format(" tear-guard {}", tearGuards_);
     if (mode_ == PaceMode::Fixed) line += std::format(" miss {}", monitor_.MissedVblanks());
     if (audio_.Running()) {
         const AudioStats& as = audioStats_;
@@ -142,15 +149,16 @@ void App::WarnSlowOutput() {
                  lead_.LeadMs(), renderCpu.p99, monitor_.Composed() ? "composed by DWM" : "direct");
 }
 
-void App::PrintDetail() {
+void App::PrintDetail(bool fileOnly) {
     const std::string head = std::format(
         "---- {:.1f}s  mode={} fg={}{} sr={}{} hdr={} | src {:.3f} Hz (jit {:.2f} ms) content Pc={:.2f} x{} disp {:.3f} Hz (jit {:.2f} ms) | "
-        "D={:.2f} ms minslack={:.2f} lead={:.2f} late={} hold={} missed={} gpubusy={} drops={} repeats={}",
+        "D={:.2f} ms minslack={:.2f} lead={:.2f} late={} hold={} missed={} gpubusy={} drops={} incomplete={} repeats={} tearguard={}",
         Qpc::ToSec(Qpc::Now() - startQpc_), ModeLabel(), options_.fg ? "on" : "off", fgOn_ ? "" : " (off)", options_.sr ? "on" : "off",
         srOn_ ? "" : " (off)", options_.hdr ? "on" : "off", pacer_.SignalHz(), pacer_.SignalJitterMs(), pacer_.ContentPeriod(), pacer_.Multiplier(),
         vsync_.MeasuredHz(), vsync_.JitterMs(), pacer_.DelayMs(), pacer_.MinSlackMs(), lead_.LeadMs(), pacer_.LateCount(), pacer_.HoldCount(),
-        monitor_.MissedVblanks(), gpuBusyAtPresent_, source_.Drops(), source_.Repeats());
-    LOGI("%s\n%s", head.c_str(), stats_.Report().c_str());
+        monitor_.MissedVblanks(), gpuBusyAtPresent_, source_.Drops(), source_.Incomplete(), source_.Repeats(), tearGuards_);
+    if (fileOnly) LogToFileOnly(LogLevel::Info, "%s\n%s", head.c_str(), stats_.Report().c_str());
+    else LOGI("%s\n%s", head.c_str(), stats_.Report().c_str());
 }
 
 void App::PublishStatus(int64_t now) {

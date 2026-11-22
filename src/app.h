@@ -133,7 +133,7 @@ private:
     std::string StatusLine(const std::optional<MeasuredLatency>& latency) const;
     void WarnGpuOverBudget();
     void WarnSlowOutput();
-    void PrintDetail();
+    void PrintDetail(bool fileOnly = false);
     void PublishStatus(int64_t now);
     void StartDashboard();
     void StopDashboard();
@@ -169,6 +169,8 @@ private:
     int64_t shownSignal_ = -1;
     double lastVfxGpuMs_ = 0;
     uint64_t gpuBusyAtPresent_ = 0;
+    int64_t lastTearingPresent_ = 0;
+    uint64_t tearGuards_ = 0;
 
     Device::Tex pauseTex_;
     bool pauseValid_ = false;
@@ -186,6 +188,7 @@ private:
     int64_t noticeUntil_ = 0;
     int64_t startQpc_ = 0;
     int64_t lastReport_ = 0;
+    int64_t lastFileReport_ = 0;
     int64_t lastStatusPublish_ = 0;
     int64_t lastMultiplierCheck_ = 0;
     int64_t statsResetAt_ = 0;

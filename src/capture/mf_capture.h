@@ -69,6 +69,7 @@ public:
     ID3D11ShaderResourceView* PlaneSrv(int slot, int plane) const { return slots_[slot].planes[plane].srv.Get(); }
     int PlaneCount() const { return (int)planes_.size(); }
     uint64_t DroppedFrames() const { return dropped_.load(); }
+    uint64_t IncompleteFrames() const { return incomplete_.load(); }
 
 private:
     class ReaderCallback;
@@ -93,7 +94,9 @@ private:
     void OnSample(HRESULT status, DWORD flags, LONGLONG timestamp, IMFSample* sample);
     void Publish(IMFSample* sample, LONGLONG timestamp, int64_t arrival);
     int64_t NextSourceIndex(LONGLONG timestamp, int64_t arrival);
-    bool Upload(IMFSample* sample, Slot& slot, RawFrame& f);
+    enum class UploadResult { Ok, Failed, Incomplete };
+    UploadResult Upload(IMFSample* sample, Slot& slot, RawFrame& f);
+    size_t FrameBytes(LONG pitch) const;
     bool CopyPlanes(const BYTE* top, LONG pitch, Slot& slot);
     void Analyse(const BYTE* top, LONG pitch, RawFrame& f);
 
@@ -116,6 +119,8 @@ private:
     int64_t lastGapWarnQpc_ = 0;
     double periodHns_ = 0;
     std::atomic<uint64_t> dropped_{0};
+    std::atomic<uint64_t> incomplete_{0};
+    bool sawCompleteFrame_ = false;
 };
 
 }
