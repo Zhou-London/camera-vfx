@@ -9,7 +9,7 @@
 #include <ftxui/screen/terminal.hpp>
 
 #include "dashboard.h"
-#include "../util/stats.h"
+#include "util/stats.h"
 
 #include <algorithm>
 #include <array>
@@ -535,10 +535,10 @@ Spans Model::FgDescription() const {
         return w;
     }
     w.push_back(Plain(std::format(" · ×{}", std::max(1, status_.fgMultiplier))));
-    const MultiplierLimit limit = status_.fgMultiplierLimit;
-    if (limit == MultiplierLimit::Threshold) w.push_back(Muted(std::format("（到门槛 {:.0f}）", status_.fgThresholdFps)));
-    else if (limit == MultiplierLimit::Refresh) w.push_back(Colored(std::format("（刷新率限制，要求 ×{}）", status_.fgMultiplierRequested), colors.warn));
-    else if (limit == MultiplierLimit::Gpu) w.push_back(Colored(std::format("（GPU 限制，要求 ×{}）", status_.fgMultiplierRequested), colors.warn));
+    const FgLimit limit = status_.fgMultiplierLimit;
+    if (limit == FgLimit::Threshold) w.push_back(Muted(std::format("（到门槛 {:.0f}）", status_.fgThresholdFps)));
+    else if (limit == FgLimit::Refresh) w.push_back(Colored(std::format("（刷新率限制，要求 ×{}）", status_.fgMultiplierRequested), colors.warn));
+    else if (limit == FgLimit::Gpu) w.push_back(Colored(std::format("（GPU 限制，要求 ×{}）", status_.fgMultiplierRequested), colors.warn));
     else if (status_.fgThresholdFps > 0) w.push_back(Muted(std::format(" · 门槛 {:.0f}", status_.fgThresholdFps)));
     if (status_.detectRepeats) w.push_back(Plain(" · 识别重复帧"));
     return w;

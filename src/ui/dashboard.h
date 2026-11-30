@@ -1,6 +1,6 @@
 #pragma once
 #include "telemetry.h"
-#include "../util/common.h"
+#include "util/common.h"
 #include <memory>
 #include <string>
 #include <thread>

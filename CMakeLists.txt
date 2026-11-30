@@ -21,46 +21,73 @@ set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/ftxui EXCLUDE_FROM_ALL)
 
+set(cameravfxDefinitions _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+
+# Modules, lowest first. A module sees only what it links:
+#   util  logging, clocks, statistics
+#   core  capture -> pacing -> present pipeline (src/core); no NVIDIA SDK, no terminal UI
+#   vfx   Maxine frame generation / super resolution / TrueHDR, plugged into core as a FrameStage
+#   ui    terminal dashboard over the telemetry model; knows neither core's pipeline nor vfx
+#   app   options, settings and status: wires core + vfx + ui together
+add_library(cameravfx_util STATIC
+  src/core/util/common.cpp
+)
+target_include_directories(cameravfx_util PUBLIC src/core)
+target_compile_definitions(cameravfx_util PUBLIC ${cameravfxDefinitions})
+
 add_library(cameravfx_core STATIC
-  src/app.cpp
-  src/app_settings.cpp
-  src/app_status.cpp
-  src/config.cpp
-  src/selftest.cpp
-  src/audio/audio_monitor.cpp
-  src/capture/frame_diff.cpp
-  src/capture/frame_source.cpp
-  src/capture/glitch_detector.cpp
-  src/capture/mf_capture.cpp
-  src/capture/synthetic_source.cpp
-  src/capture/timecode.cpp
-  src/gfx/blit.cpp
-  src/gfx/color_convert.cpp
-  src/gfx/device.cpp
-  src/gfx/gpu_profiler.cpp
-  src/gfx/png_dump.cpp
-  src/pacing/cadence.cpp
-  src/pacing/clocks.cpp
-  src/pacing/lead.cpp
-  src/pacing/multiplier.cpp
-  src/pacing/pacer.cpp
-  src/present/present_monitor.cpp
-  src/present/presenter.cpp
-  src/ui/dashboard.cpp
-  src/util/common.cpp
+  src/core/audio/audio_monitor.cpp
+  src/core/capture/frame_diff.cpp
+  src/core/capture/frame_source.cpp
+  src/core/capture/glitch_detector.cpp
+  src/core/capture/mf_capture.cpp
+  src/core/capture/synthetic_source.cpp
+  src/core/capture/timecode.cpp
+  src/core/gfx/blit.cpp
+  src/core/gfx/color_convert.cpp
+  src/core/gfx/device.cpp
+  src/core/gfx/gpu_profiler.cpp
+  src/core/gfx/png_dump.cpp
+  src/core/pacing/cadence.cpp
+  src/core/pacing/clocks.cpp
+  src/core/pacing/lead.cpp
+  src/core/pacing/multiplier.cpp
+  src/core/pacing/pacer.cpp
+  src/core/pipeline/pipeline.cpp
+  src/core/present/present_monitor.cpp
+  src/core/present/presenter.cpp
+)
+target_link_libraries(cameravfx_core PUBLIC
+  cameravfx_util
+  d3d11 dxgi d3dcompiler mfplat mf mfreadwrite mfuuid ole32 shlwapi windowscodecs winmm user32 avrt cfgmgr32)
+
+add_library(cameravfx_vfx STATIC
   src/vfx/vfx_chain.cpp
   src/vfx/vfx_quality.cpp
+  src/vfx/vfx_stage.cpp
   third_party/nvvfx/src/nvVideoEffectsProxy.cpp
   third_party/nvvfx/src/nvCVImageProxy.cpp
 )
-target_include_directories(cameravfx_core PUBLIC src third_party/nvvfx/include)
-target_compile_definitions(cameravfx_core PUBLIC _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(cameravfx_core PUBLIC
-  ftxui::component ftxui::dom ftxui::screen
-  d3d11 dxgi d3dcompiler mfplat mf mfreadwrite mfuuid ole32 shlwapi windowscodecs winmm user32 avrt cfgmgr32)
+target_include_directories(cameravfx_vfx PUBLIC src PRIVATE third_party/nvvfx/include)
+target_link_libraries(cameravfx_vfx PUBLIC cameravfx_core)
 
-add_executable(CameraVFX src/main.cpp)
-target_link_libraries(CameraVFX PRIVATE cameravfx_core)
+add_library(cameravfx_ui STATIC
+  src/ui/dashboard.cpp
+)
+target_include_directories(cameravfx_ui PUBLIC src)
+target_link_libraries(cameravfx_ui PUBLIC cameravfx_util PRIVATE ftxui::component ftxui::dom ftxui::screen)
+
+add_library(cameravfx_app STATIC
+  src/app/app.cpp
+  src/app/app_settings.cpp
+  src/app/app_status.cpp
+  src/app/config.cpp
+  src/app/selftest.cpp
+)
+target_link_libraries(cameravfx_app PUBLIC cameravfx_core cameravfx_vfx cameravfx_ui)
+
+add_executable(CameraVFX src/app/main.cpp)
+target_link_libraries(CameraVFX PRIVATE cameravfx_app)
 
 get_property(multiConfig GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 set(builtConfigs ${CMAKE_BUILD_TYPE})
@@ -97,13 +124,20 @@ install(FILES CameraVFX.ini DESTINATION .)
 install(DIRECTORY "${CAMERAVFX_VFX_RUNTIME_DIR}/" DESTINATION nvvfx_runtime)
 
 enable_testing()
-foreach(test pacing_test startup_test repeat_test glitch_test log_test)
+foreach(test pacing_test startup_test repeat_test glitch_test)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE cameravfx_core)
   add_test(NAME ${test} COMMAND ${test})
 endforeach()
 
-foreach(tool tui_demo audio_test)
+add_executable(log_test tests/log_test.cpp)
+target_link_libraries(log_test PRIVATE cameravfx_util)
+add_test(NAME log_test COMMAND log_test)
+
+foreach(tool audio_test pipeline_demo)
   add_executable(${tool} tests/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE cameravfx_core)
 endforeach()
+
+add_executable(tui_demo tests/tui_demo.cpp)
+target_link_libraries(tui_demo PRIVATE cameravfx_ui)

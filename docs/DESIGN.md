@@ -29,6 +29,25 @@ UVC 采集卡 ─USB─> Media Foundation SourceReader（异步、低延迟、�
   * 表盘线程和日志写线程，均为低优先级；渲染线程只向它们的无锁队列写入，从不等待。
 * 切换模型档位或采集格式时，加载在工作线程上进行；渲染线程继续取采集帧喂给源时钟，并画暂停画面。
 
+### 模块划分
+
+```
+src/core/   采集核心链路：采集 → 节奏 → 呈现，外加声音（cameravfx_core；util 单独成库 cameravfx_util）
+            pipeline/pipeline.h     Pipeline：Step() 一次走完 等待 → 取帧 → 节奏 → [FrameStage] → Blit → Present
+            pipeline/frame_stage.h  FrameStage：节奏与 Blit 之间唯一的处理插槽
+src/vfx/    VFX 功能：Maxine 补帧 / 超分 / TrueHDR（cameravfx_vfx），VfxStage 实现 FrameStage
+src/ui/     TUI：终端表盘（cameravfx_ui），只认 Telemetry 里的数据模型
+src/app/    组装：选项、设置菜单、状态与报告（cameravfx_app），把 core、vfx、ui 接起来
+```
+
+依赖只有一个方向：`util ← core ← vfx`，`util ← ui`，`app` 在最上面。
+
+* core 不认识 NVIDIA SDK 和 FTXUI，include 路径里只有 `src/core`。不给 FrameStage 时就是纯采集 → 显示：`tests/pipeline_demo.cpp` 只链接 core。
+* Pipeline 向外通知走 `PipelineListener`（暂停 / 恢复、加载画面的每一帧、每个上屏帧、倍数被 GPU 压低、被 DWM 合成），状态通过只读访问器取。它不产生界面文字。
+* VfxStage 管模型加载与档位、补帧 / 超分开关、输出尺寸。换档由 app 发起，用 Pipeline 的暂停原语（`BeginPause` / `WhileLoading` / `EndPause`）盖住加载过程。
+* ui 只依赖 util：Dashboard 读 `AppStatus` / `SettingItem` / `FrameSample`，写按键和 `SettingCmd`。`tests/tui_demo.cpp` 只链接 ui。
+* app 是唯一同时认识三者的地方：把 `Options` 拆成 `PipelineOptions` 和 `VfxOptions`，填 `AppStatus`，生成并执行设置菜单。
+
 ## 2. 出帧节奏
 
 ### 2.1 两个时钟

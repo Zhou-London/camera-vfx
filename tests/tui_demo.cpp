@@ -88,7 +88,7 @@ struct SimApp {
         s.fgMultiplier = contentFps >= 58 ? 1 : 2;
         s.fgMultiplierRequested = 2;
         s.fgThresholdFps = 60;
-        s.fgMultiplierLimit = contentFps >= 58 ? MultiplierLimit::Threshold : MultiplierLimit::None;
+        s.fgMultiplierLimit = contentFps >= 58 ? FgLimit::Threshold : FgLimit::None;
         s.signalHz = signalHz; s.contentFps = contentFps; s.outFps = outFpsMeasured;
         s.leadMs = 3.0;
         s.gpuBudgetMs = 1000.0 / OutFps();

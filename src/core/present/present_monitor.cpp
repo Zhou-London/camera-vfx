@@ -109,22 +109,23 @@ void PresentMonitor::PollPresentationMode(int64_t now, PresentEvents& events) {
 bool PresentMonitor::Finalize(const Record& r) {
     const PresentedFrame& f = r.frame;
     const bool flip = FlipTimed(r);
-    FrameSample sample;
-    sample.qpc = f.presentCall;
+    ShownFrame shownFrame;
+    shownFrame.presentCall = f.presentCall;
     if (const int64_t shown = flip ? f.presentCall : r.scanout) {
         const double arrivalMs = Qpc::ToMs(shown - f.newestArrival), contentMs = Qpc::ToMs(shown - f.contentSample);
-        sample.latencyMs = (float)arrivalMs;
-        if (Plausible(contentMs)) sample.contentMs = (float)contentMs;
+        shownFrame.arrivalToShownMs = arrivalMs;
+        if (Plausible(contentMs)) shownFrame.contentToShownMs = contentMs;
         if (!f.hold) {
             shownAtScanout_ = !flip;
             stats_.Add(stat::kArrivalToShown, arrivalMs);
             if (Plausible(contentMs)) stats_.Add(stat::kContentToShown, contentMs);
         }
     }
-    sample.delayMs = (float)f.delayMs;
-    sample.gpuMs = f.gpuMs;
-    sample.flags = (uint8_t)((f.late ? FrameSample::kLate : 0) | (f.hold ? FrameSample::kHold : 0));
-    telemetry_.PushFrame(sample);
+    shownFrame.delayMs = f.delayMs;
+    shownFrame.gpuMs = f.gpuMs;
+    shownFrame.late = f.late;
+    shownFrame.hold = f.hold;
+    if (frameSink_) frameSink_(shownFrame);
 
     bool missed = false;
     if (r.scanout) {

@@ -1,8 +1,8 @@
 #pragma once
 #include "presenter.h"
-#include "../ui/telemetry.h"
 #include "../util/stats.h"
 #include <deque>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -21,6 +21,14 @@ struct PresentedFrame {
     float gpuMs = 0;
 };
 
+struct ShownFrame {
+    int64_t presentCall = 0;
+    std::optional<double> arrivalToShownMs, contentToShownMs;
+    double delayMs = 0;
+    float gpuMs = 0;
+    bool late = false, hold = false;
+};
+
 struct PresentEvents {
     bool missedVblank = false;
     bool becameComposed = false;
@@ -28,11 +36,12 @@ struct PresentEvents {
 
 class PresentMonitor {
 public:
-    PresentMonitor(Presenter& presenter, StatBook& stats, Telemetry& telemetry) : presenter_(presenter), stats_(stats), telemetry_(telemetry) {}
+    PresentMonitor(Presenter& presenter, StatBook& stats) : presenter_(presenter), stats_(stats) {}
     ~PresentMonitor();
     PresentMonitor(const PresentMonitor&) = delete;
     PresentMonitor& operator=(const PresentMonitor&) = delete;
 
+    void SetFrameSink(std::function<void(const ShownFrame&)> sink) { frameSink_ = std::move(sink); }
     void OpenCsv(const std::string& path, int64_t startQpc);
     void OnPresented(const PresentedFrame& frame);
     PresentEvents Poll(int64_t now, bool vrrPacing);
@@ -60,7 +69,7 @@ private:
 
     Presenter& presenter_;
     StatBook& stats_;
-    Telemetry& telemetry_;
+    std::function<void(const ShownFrame&)> frameSink_;
     std::deque<Record> records_;
     uint64_t presented_ = 0;
     uint64_t missedVblanks_ = 0;

@@ -1,8 +1,8 @@
 #pragma once
-#include "../gfx/device.h"
-#include "../gfx/encoding.h"
-#include "../gfx/source_frame.h"
-#include "../util/stats.h"
+#include "gfx/device.h"
+#include "gfx/encoding.h"
+#include "gfx/source_frame.h"
+#include "util/stats.h"
 #include <functional>
 #include <memory>
 #include <optional>

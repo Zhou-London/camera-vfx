@@ -1,6 +1,5 @@
 #pragma once
-#include "../pacing/multiplier.h"
-#include "../util/common.h"
+#include "util/common.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -26,6 +25,8 @@ struct StageTimes {
     double captureMs = kUnknownMs, uploadMs = kUnknownMs, fgMs = kUnknownMs, srMs = kUnknownMs, hdrMs = kUnknownMs;
 };
 
+enum class FgLimit : uint8_t { None, Off, Threshold, Refresh, Gpu };
+
 struct AppStatus {
     uint64_t statsEpoch = 0;
     double uptimeSec = 0;
@@ -47,7 +48,7 @@ struct AppStatus {
     int fgMultiplier = 1;
     int fgMultiplierRequested = 2;
     double fgThresholdFps = 0;
-    MultiplierLimit fgMultiplierLimit = MultiplierLimit::None;
+    FgLimit fgMultiplierLimit = FgLimit::None;
     double signalHz = 0, contentFps = 0, outFps = 0;
     bool contentStatic = false;
     double leadMs = 0, gpuBudgetMs = 0;

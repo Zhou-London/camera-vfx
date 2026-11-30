@@ -1,5 +1,4 @@
 #include "app.h"
-#include "vfx/vfx_chain.h"
 #include "vfx/vfx_quality.h"
 #include <cmath>
 #include <format>
@@ -69,7 +68,7 @@ SettingItem& App::SettingsMenu::Add(SettingId id, SettingItem::Kind kind, const 
 void App::HandleKeys() {
     RunKeyScript();
     for (SettingCmd c; !g_quitRequested && telemetry_.PopSetting(c);) ApplySetting(c.id, c.value);
-    if (const int key = presenter_.PopKey()) PressKey(key);
+    if (const int key = pipeline_.PopKey()) PressKey(key);
     if (const int key = telemetry_.PopKey()) PressKey(key);
 }
 
@@ -79,7 +78,7 @@ void App::PressKey(int key) {
 }
 
 void App::RunKeyScript() {
-    const double elapsedSec = Qpc::ToSec(Qpc::Now() - startQpc_);
+    const double elapsedSec = Qpc::ToSec(Qpc::Now() - pipeline_.StartQpc());
     while (!g_quitRequested && keyScriptPos_ < options_.keyScript.size() && elapsedSec >= options_.keyScript[keyScriptPos_].atSec) {
         const KeyScriptStep step = options_.keyScript[keyScriptPos_++];
         if (step.key) {
@@ -115,7 +114,7 @@ void App::PublishSettings() {
 }
 
 void App::AddCaptureSettings(SettingsMenu& menu) const {
-    const CaptureInfo* capture = source_.Capture();
+    const CaptureInfo* capture = pipeline_.Source().Capture();
     if (!capture) return;
     const CaptureMode& current = capture->mode;
     for (const CaptureMode& m : capture->modes)
@@ -164,7 +163,7 @@ void App::AddCaptureSettings(SettingsMenu& menu) const {
 
 void App::AddFgSettings(SettingsMenu& menu) const {
     if (!options_.fg) return;
-    menu.Add(SettingId::Fg, SettingItem::Kind::Toggle, "补帧", "开启").value = fgOn_;
+    menu.Add(SettingId::Fg, SettingItem::Kind::Toggle, "补帧", "开启").value = vfx_.FgOn();
     SettingItem& quality = menu.Add(SettingId::FgQuality, SettingItem::Kind::Choice, "补帧", "档位");
     quality.pausesPlayback = true;
     quality.saved = true;
@@ -172,12 +171,12 @@ void App::AddFgSettings(SettingsMenu& menu) const {
         if (level.value == options_.fgQuality) quality.value = (int)quality.choices.size();
         quality.choices.push_back(level.name);
     }
-    if (vfx_->FgLoadMs() > 0) quality.note = LoadTimeNote(vfx_->FgLoadMs());
-    if (mode_ != PaceMode::Vrr) return;
+    if (vfx_.FgLoadMs() > 0) quality.note = LoadTimeNote(vfx_.FgLoadMs());
+    if (pipeline_.Mode() != PaceMode::Vrr) return;
 
-    const double content = ContentFps();
+    const double content = pipeline_.ContentFps();
     auto outcome = [&](int requested, double thresholdFps) {
-        const MultiplierChoice c = MultiplierFor(requested, thresholdFps);
+        const MultiplierChoice c = pipeline_.MultiplierFor(requested, thresholdFps);
         switch (c.limit) {
         case MultiplierLimit::Off: return std::string("补帧已关");
         case MultiplierLimit::Threshold: return std::format("{:.0f} 帧已到门槛：不补", content);
@@ -197,7 +196,7 @@ void App::AddFgSettings(SettingsMenu& menu) const {
     }
     multiplier.value = options_.fgMultiplier - 1;
 
-    const double refreshHz = presenter_.RefreshHz();
+    const double refreshHz = pipeline_.Display().RefreshHz();
     menu.fgThresholds.assign(std::begin(kThresholdChoicesFps), std::end(kThresholdChoicesFps));
     for (double extra : {std::round(refreshHz), options_.fgThresholdFps}) {
         const bool listed =
@@ -218,18 +217,20 @@ void App::AddFgSettings(SettingsMenu& menu) const {
 
 void App::AddSrSettings(SettingsMenu& menu) const {
     if (!options_.sr) return;
-    menu.Add(SettingId::Sr, SettingItem::Kind::Toggle, "超分", "开启").value = srOn_;
+    menu.Add(SettingId::Sr, SettingItem::Kind::Toggle, "超分", "开启").value = vfx_.SrOn();
     SettingItem& quality = menu.Add(SettingId::SrQuality, SettingItem::Kind::Choice, "超分", "档位");
     quality.pausesPlayback = true;
     quality.saved = true;
-    const bool upscaling = outputSize_.width != source_.Mode().width || outputSize_.height != source_.Mode().height;
+    const CaptureMode& src = pipeline_.Source().Mode();
+    const FrameSize out = pipeline_.OutputSize();
+    const bool upscaling = out.width != src.width || out.height != src.height;
     for (const QualityLevel& level : SrQualityLevels()) {
         if (upscaling && SrQualityNeedsSameSize(level.value)) continue;
         if (level.value == options_.srQuality) quality.value = (int)quality.choices.size();
         menu.srQualities.push_back(level.value);
         quality.choices.push_back(level.name);
     }
-    if (vfx_->SrLoadMs() > 0) quality.note = LoadTimeNote(vfx_->SrLoadMs());
+    if (vfx_.SrLoadMs() > 0) quality.note = LoadTimeNote(vfx_.SrLoadMs());
 }
 
 void App::AddAudioSettings(SettingsMenu& menu) const {
@@ -255,10 +256,10 @@ void App::ApplySetting(SettingId id, int value) {
     auto valid = [&](size_t count) { return value >= 0 && (size_t)value < count; };
     switch (id) {
     case SettingId::CapFormat:
-        if (valid(menu_.formats.size()) && menu_.formats[value].format != source_.Mode().format) RestartCapture(CaptureMode(menu_.formats[value]));
+        if (valid(menu_.formats.size()) && menu_.formats[value].format != pipeline_.Source().Mode().format) RestartCapture(CaptureMode(menu_.formats[value]));
         break;
     case SettingId::CapMode:
-        if (valid(menu_.modes.size()) && !SameSizeAndRate(menu_.modes[value], source_.Mode())) RestartCapture(CaptureMode(menu_.modes[value]));
+        if (valid(menu_.modes.size()) && !SameSizeAndRate(menu_.modes[value], pipeline_.Source().Mode())) RestartCapture(CaptureMode(menu_.modes[value]));
         break;
     case SettingId::Matrix:
         if (valid(std::size(kMatrixChoices))) SetMatrix(value);
@@ -289,11 +290,12 @@ void App::ApplySetting(SettingId id, int value) {
         break;
     case SettingId::Timecode:
         options_.timecode = value != 0;
+        pipeline_.SetTimecode(options_.timecode);
         LOGI("timecode %s", options_.timecode ? "on" : "off");
         break;
     case SettingId::PrintStats: PrintDetail(); break;
     case SettingId::ResetStats:
-        ResetStats();
+        pipeline_.ResetStats();
         LOGI("stats reset");
         break;
     case SettingId::Save: SaveSettings(); break;
@@ -303,42 +305,40 @@ void App::ApplySetting(SettingId id, int value) {
 
 void App::SetMatrix(int choice) {
     options_.color.matrix = kMatrixChoices[choice];
-    source_.SetColor(options_.color);
+    pipeline_.SetColor(options_.color);
     LOGI("colour matrix %s", options_.color.matrix ? MatrixName(*options_.color.matrix) : "auto");
 }
 
 void App::SetRange(int choice) {
     options_.color.fullRange = kRangeChoices[choice];
-    source_.SetColor(options_.color);
+    pipeline_.SetColor(options_.color);
     LOGI("colour range %s", !options_.color.fullRange ? "auto" : *options_.color.fullRange ? "full" : "limited");
 }
 
 void App::SetFgOn(bool on) {
-    if (fgOn_ == on) return;
-    fgOn_ = on;
-    pacer_.SetFg(FgActive());
-    UpdateMultiplier();
-    statsEpoch_++;
-    LOGI("frame generation %s: x%d", fgOn_ ? "on" : "off", pacer_.Multiplier());
+    if (vfx_.FgOn() == on) return;
+    vfx_.SetFgOn(on);
+    pipeline_.OnStageInterpolationChanged();
+    LOGI("frame generation %s: x%d", on ? "on" : "off", pipeline_.Pace().Multiplier());
 }
 
 void App::SetFgMultiplier(int multiplier) {
     options_.fgMultiplier = multiplier;
-    UpdateMultiplier();
-    LOGI("frame generation x%d below %.0f fps: now x%d", options_.fgMultiplier, options_.fgThresholdFps, pacer_.Multiplier());
+    pipeline_.SetMultiplier(options_.fgMultiplier, options_.fgThresholdFps);
+    LOGI("frame generation x%d below %.0f fps: now x%d", options_.fgMultiplier, options_.fgThresholdFps, pipeline_.Pace().Multiplier());
 }
 
 void App::SetFgThreshold(double thresholdFps) {
     options_.fgThresholdFps = thresholdFps;
-    UpdateMultiplier();
-    LOGI("frame generation x%d below %.0f fps: now x%d", options_.fgMultiplier, options_.fgThresholdFps, pacer_.Multiplier());
+    pipeline_.SetMultiplier(options_.fgMultiplier, options_.fgThresholdFps);
+    LOGI("frame generation x%d below %.0f fps: now x%d", options_.fgMultiplier, options_.fgThresholdFps, pipeline_.Pace().Multiplier());
 }
 
 void App::SetSrOn(bool on) {
-    if (srOn_ == on) return;
-    srOn_ = on;
-    statsEpoch_++;
-    LOGI("super resolution %s", srOn_ ? "on" : "off");
+    if (vfx_.SrOn() == on) return;
+    vfx_.SetSrOn(on);
+    pipeline_.InvalidateStats();
+    LOGI("super resolution %s", on ? "on" : "off");
 }
 
 void App::SetAudioVolume(int percent) {
