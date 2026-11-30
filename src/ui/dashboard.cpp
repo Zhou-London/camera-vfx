@@ -41,6 +41,7 @@ constexpr double kBucketSec = 0.25;
 constexpr int kHistoryBuckets = 240;
 constexpr size_t kMaxLogLines = 300;
 constexpr double kNoFramesSec = 1.0;
+constexpr double kMinLiveFps = 1.0;
 constexpr double kMinFpsSpanSec = 0.2;
 constexpr double kDefaultContentFps = 60.0;
 constexpr double kLatencyMarginMs = 4.0;
@@ -358,6 +359,7 @@ void SegmentBar(const std::vector<BarSegment>& segments, double scale, int barWi
 class Model {
 public:
     void SetEighthBlocks(bool on) { eighthBlocks_ = on; }
+    void SetLayout(DashboardLayout layout) { layout_ = layout; }
 
     void Update(Telemetry* tel, int64_t now) {
         now_ = now;
@@ -384,6 +386,7 @@ public:
 
 private:
     bool HaveStatus() const { return statusSeq_ != 0; }
+    bool Measuring() const { return layout_ == DashboardLayout::Latency; }
     void ResetWindow() { window_.clear(); windowStart_ = now_; }
 
     void AddToBucket(const FrameSample& f) {
@@ -477,6 +480,8 @@ private:
     Element TimeAxis(int gutter, int graphWidth, int iw) const;
     int TopPanels(int W, int avail, bool compact, Elements& rows) const;
     void BottomPanels(int W, int rem, const std::vector<LogLine>& logs, Elements& rows) const;
+    void StatusPanels(int W, int avail, const std::vector<LogLine>& logs, Elements& rows) const;
+    Element CompactStatus(int W, int h) const;
     Element LogPanel(int w, int h, const std::vector<LogLine>& logs) const;
     Element Footer(int W, bool quitting) const;
     Element Compact(int W, int h) const;
@@ -485,6 +490,7 @@ private:
     double ContentPeriodMs() const { return 1000.0 / (status_.contentFps > 1 ? status_.contentFps : kDefaultContentFps); }
 
     bool eighthBlocks_ = true;
+    DashboardLayout layout_ = DashboardLayout::Latency;
     AppStatus status_;
     uint64_t statusSeq_ = 0;
     int64_t now_ = 0, lastFrameQpc_ = 0;
@@ -508,11 +514,13 @@ Model::Health Model::HealthOf() const {
     if (!HaveStatus()) return {colors.warn, "等待状态"};
     if (!status_.loading.empty()) return {colors.warn, "正在加载 " + status_.loading + "，暂停播放"};
     const double sinceLastFrame = lastFrameQpc_ ? Qpc::ToSec(now_ - lastFrameQpc_) : kNoFramesSec + 1;
-    if (status_.warmupDone && sinceLastFrame > kNoFramesSec) return {colors.bad, "无画面"};
-    if (status_.gpuBudgetMs > 0 && windowStats_.gpuP50 > status_.gpuBudgetMs) return {colors.bad, "GPU 超预算"};
+    const bool noPicture = Measuring() ? sinceLastFrame > kNoFramesSec : status_.outFps < kMinLiveFps;
+    if (status_.warmupDone && noPicture) return {colors.bad, "无画面"};
+    if (Measuring() && status_.gpuBudgetMs > 0 && windowStats_.gpuP50 > status_.gpuBudgetMs) return {colors.bad, "GPU 超预算"};
     if (!status_.warmupDone) return {colors.warn, "预热中"};
     if (status_.probing) return {colors.warn, "探测中"};
-    if (windowStats_.frames > kLateWarnMinFrames && (double)windowStats_.late > kLateWarnFraction * (double)windowStats_.frames) return {colors.warn, "迟到偏多"};
+    const bool manyLate = windowStats_.frames > kLateWarnMinFrames && (double)windowStats_.late > kLateWarnFraction * (double)windowStats_.frames;
+    if (Measuring() && manyLate) return {colors.warn, "迟到偏多"};
     return {colors.good, "运行中"};
 }
 
@@ -563,16 +571,21 @@ Element Model::Header(int W) const {
     const Palette& colors = Colors();
     const Health h = HealthOf();
     const Spans brand{Colored(" ✻ ", colors.accent), ColoredBold("CameraVFX", colors.accent), Plain("  "), Colored("●", h.c), Plain(" " + h.label)};
-    const double out = windowStats_.fpsLastSecond > 0 ? windowStats_.fpsLastSecond : status_.outFps;
+    const double out = Measuring() && windowStats_.fpsLastSecond > 0 ? windowStats_.fpsLastSecond : status_.outFps;
     const std::string content = status_.contentStatic ? "静止" : FormatNumber(status_.contentFps, 1);
     Spans multiplierMark;
     if (status_.fgActive && status_.fgMultiplier > 1) multiplierMark.push_back(Colored(std::format(" ×{}", status_.fgMultiplier), colors.accent));
-    Spans rates;
+    Spans rates, shortRates;
     if (status_.signalHz > 0) rates += {Muted("输入 "), Plain(std::format("{:.2f} Hz", status_.signalHz)), Muted(" → ")};
-    rates += {Muted("内容 "), Plain(status_.contentStatic ? content : content + " fps"), Muted(" → 输出 "), Plain(FormatNumber(out, 1) + " fps")};
-    rates += multiplierMark;
-    Spans shortRates{Muted("内容 "), Plain(content), Muted(" → 输出 "), Plain(FormatNumber(out, 1) + " fps")};
-    shortRates += multiplierMark;
+    if (Measuring()) {
+        rates += {Muted("内容 "), Plain(status_.contentStatic ? content : content + " fps"), Muted(" → 输出 "), Plain(FormatNumber(out, 1) + " fps")};
+        rates += multiplierMark;
+        shortRates = {Muted("内容 "), Plain(content), Muted(" → 输出 "), Plain(FormatNumber(out, 1) + " fps")};
+        shortRates += multiplierMark;
+    } else {
+        shortRates = {Muted("输出 "), Plain(FormatNumber(out, 1) + " fps")};
+        rates += shortRates;
+    }
     Spans resolution;
     if (status_.sourceSize.height) {
         resolution.push_back(Plain(FormatResolution(status_.sourceSize)));
@@ -652,9 +665,9 @@ void Model::ProblemRows(int iw, Elements& rows) const {
         if (!problems.empty()) problems.push_back(Muted(" · "));
         problems += {Muted(std::string(name) + " "), Colored(std::to_string(v), colors.warn)};
     };
-    addProblem("迟到", status_.late);
+    if (Measuring()) addProblem("迟到", status_.late);
     addProblem("丢帧", status_.drops);
-    addProblem("错过", status_.missed);
+    if (Measuring()) addProblem("错过", status_.missed);
     if (!problems.empty()) rows.push_back(Line(problems, iw));
     if (!status_.notice.empty()) rows.push_back(Line({Colored("! " + status_.notice, colors.warn)}, iw));
 }
@@ -680,8 +693,8 @@ Elements Model::SettingsRows(int iw, bool compact) const {
         else rows.push_back(Line(l, iw));
     };
     auto stateOf = [](bool available, bool on) { return !available ? SwitchState::Unavailable : on ? SwitchState::On : SwitchState::Off; };
-    switchRow("补帧", stateOf(status_.fg, status_.fgOn), FgDescription());
-    switchRow("超分", stateOf(status_.sr, status_.srOn), SrDescription());
+    if (Measuring() || status_.fg) switchRow("补帧", stateOf(status_.fg, status_.fgOn), FgDescription());
+    if (Measuring() || status_.sr) switchRow("超分", stateOf(status_.sr, status_.srOn), SrDescription());
     const SwitchState audio = stateOf(status_.audioEnabled, !status_.audioMuted);
     if (!status_.audioEnabled) switchRow("声音", audio, {Plain("未启用")});
     else if (!status_.audioRunning) switchRow("声音", audio, {Colored("设备未就绪", colors.warn)}, "m", "静音");
@@ -720,6 +733,8 @@ void Model::InfoRows(int iw, Elements& rows) const {
         if (status_.audioUnderruns) v += {Muted(" · 欠载 "), Colored(std::to_string(status_.audioUnderruns), colors.warn)};
         info("音频", v);
     }
+    if (!status_.screenshotDir.empty()) info("截图", {Plain(std::to_string(status_.screenshots)), Muted(" 张 · "), Plain(status_.screenshotDir)});
+    if (!status_.assistant.empty()) info("Claude", {Plain(status_.assistant)});
     info("配置", {Plain(status_.configPath.empty() ? "-" : status_.configPath)});
 }
 
@@ -845,6 +860,17 @@ Element Model::Compact(int W, int h) const {
     return ClipRows(std::move(rows), h);
 }
 
+Element Model::CompactStatus(int W, int h) const {
+    Elements rows;
+    rows.push_back(Line({Plain(" "), Muted("采集 "), Plain(status_.captureName.empty() ? "-" : status_.captureName)}, W));
+    rows.push_back(Line({Plain(" "), Muted("输出 "), Plain(FormatNumber(status_.outFps, 1)), Muted(" fps")}, W));
+    rows.push_back(Line({Plain(" "), Muted("声音 "), Plain(!status_.audioEnabled ? "-" : status_.audioMuted ? "静音" : std::format("{:.0f}%", status_.audioVolume * 100))}, W));
+    if (!status_.screenshotDir.empty()) rows.push_back(Line({Plain(" "), Muted("截图 "), Plain(std::to_string(status_.screenshots)), Muted(" 张")}, W));
+    if (!status_.assistant.empty()) rows.push_back(Line({Plain(" "), Muted("Claude "), Plain(status_.assistant)}, W));
+    while ((int)rows.size() < h) rows.push_back(Line({}, W));
+    return ClipRows(std::move(rows), h);
+}
+
 Element Model::SettingsPopup(int W, int H, const Popup& popup) const {
     const Palette& colors = Colors();
     constexpr int kMaxWidth = 84, kGroupColumns = 6, kLabelColumns = 12, kChromeRows = 4, kMinHeight = 5;
@@ -913,7 +939,9 @@ Element Model::Build(int W, int H, const std::vector<LogLine>& logs, const Popup
     rows.push_back(Header(W));
     const int avail = std::max(0, H - kHeaderRows - kFooterRows);
     if (W < kMinFullWidth || avail < kMinFullHeight) {
-        rows.push_back(Compact(W, avail));
+        rows.push_back(Measuring() ? Compact(W, avail) : CompactStatus(W, avail));
+    } else if (!Measuring()) {
+        StatusPanels(W, avail, logs, rows);
     } else {
         const int used = TopPanels(W, avail, H < kRoomyHeight, rows);
         BottomPanels(W, avail - used, logs, rows);
@@ -952,6 +980,23 @@ int Model::TopPanels(int W, int avail, bool compact, Elements& rows) const {
         }
     }
     return used;
+}
+
+void Model::StatusPanels(int W, int avail, const std::vector<LogLine>& logs, Elements& rows) const {
+    constexpr int kWideWidth = 100, kLogMinRows = 4;
+    const Palette& colors = Colors();
+    const Spans title{Bold("设置"), Muted(" · "), ColoredBold("s", colors.accent), Muted(" 调整")};
+    const int w = W >= kWideWidth ? W / 2 : W;
+    Elements status = SettingsRows(w - kPanelBorderColumns, false);
+    ProblemRows(w - kPanelBorderColumns, status);
+    if (W >= kWideWidth) {
+        rows.push_back(ftxui::hbox({Panel(title, ClipRows(std::move(status), avail - kPanelBorderRows), w, avail), LogPanel(W - w, avail, logs)}));
+        return;
+    }
+    const int wanted = kPanelBorderRows + (int)status.size();
+    const int statusH = avail - wanted >= kLogMinRows ? wanted : avail;
+    rows.push_back(Panel(title, ClipRows(std::move(status), statusH - kPanelBorderRows), W, statusH));
+    if (avail > statusH) rows.push_back(LogPanel(W, avail - statusH, logs));
 }
 
 void Model::BottomPanels(int W, int rem, const std::vector<LogLine>& logs, Elements& rows) const {
@@ -1204,8 +1249,11 @@ void RestoreConsoleAfterCrash() {
 Dashboard::Dashboard() : state_(std::make_unique<DashboardState>()) {}
 Dashboard::~Dashboard() { Stop(); }
 
-void Dashboard::Start(Telemetry* tel) {
+void Dashboard::SetLayout(DashboardLayout layout) { state_->model.SetLayout(layout); }
+
+void Dashboard::Start(Telemetry* tel, DashboardLayout layout) {
     state_->tel = tel;
+    state_->model.SetLayout(layout);
     state_->model.SetEighthBlocks(TerminalHasEighthBlocks());
     LogFlush();
     SetLogSink(ForwardLogToDashboard, this);

@@ -1,13 +1,19 @@
 #pragma once
 #include "config.h"
+#include "audio/audio_monitor.h"
+#include "pipeline/pipeline.h"
+#include "model/telemetry.h"
+#include "vfx/vfx_stage.h"
+#if CAMERAVFX_TUI
+#include "ui/dashboard.h"
+#endif
+#if CAMERAVFX_OVERLAY
+#include "gui/overlay_ui.h"
+#endif
+#if CAMERAVFX_AGENT
 #include "agent/claude_session.h"
 #include "agent/presets.h"
-#include "audio/audio_monitor.h"
-#include "gui/overlay_ui.h"
-#include "pipeline/pipeline.h"
-#include "ui/dashboard.h"
-#include "ui/telemetry.h"
-#include "vfx/vfx_stage.h"
+#endif
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -35,6 +41,7 @@ private:
         std::vector<double> fgThresholds;
         SettingItem& Add(SettingId id, SettingItem::Kind kind, const char* group, const char* label);
     };
+#if CAMERAVFX_OVERLAY
     struct SavedShot {
         std::filesystem::path path;
         int preset = UiAction::kSaveOnly;
@@ -44,6 +51,7 @@ private:
         std::mutex m;
         std::deque<SavedShot> shots;
     };
+#endif
     struct MeasuredLatency {
         std::string metric;
         Percentiles arrival;
@@ -63,14 +71,18 @@ private:
     void RestartCapture(const CaptureMode& mode);
     void StartAudio();
 
+#if CAMERAVFX_OVERLAY
     void StartGui();
     void UpdateGui(int64_t now);
     void HandleUiAction(const UiAction& action, int64_t now);
     void TakeScreenshot(const RECT& windowRect, int preset, int64_t now);
     void HandleSavedShots(int64_t now);
+#endif
+#if CAMERAVFX_AGENT
     void AskClaude(int preset, const std::filesystem::path& image);
     void BeginNextAnswer();
     void HandleAgentEvents();
+#endif
 
     void HandleKeys();
     void PressWindowKey(int key);
@@ -110,20 +122,27 @@ private:
     Telemetry telemetry_;
     Pipeline pipeline_;
     AudioMonitor audio_;
+#if CAMERAVFX_TUI
     Dashboard dash_;
+#endif
+#if CAMERAVFX_OVERLAY
     OverlayUi gui_;
-    std::unique_ptr<ClaudeSession> agent_;
-
     bool guiOn_ = false;
-    std::vector<Preset> presets_;
     std::filesystem::path screenshotDir_;
     std::shared_ptr<SavedShots> savedShots_ = std::make_shared<SavedShots>();
+    uint64_t shotsSaved_ = 0;
+#endif
+#if CAMERAVFX_AGENT
+    std::unique_ptr<ClaudeSession> agent_;
+    std::vector<Preset> presets_;
     std::deque<std::string> waitingAnswers_;
     bool answering_ = false;
     bool answerHasText_ = false;
+#endif
 
     bool fgLoading_ = false, srLoading_ = false;
     bool tui_ = false;
+    bool frameSamples_ = false;
     bool settingsDirty_ = true;
     SettingsMenu menu_;
     size_t keyScriptPos_ = 0;

@@ -49,6 +49,24 @@ build\Release\CameraVFX.exe
 * 构建时运行时被复制到 exe 旁的 `nvvfx_runtime\`（只在运行时变化时复制）。运行时放在别处时用 `cmake --preset default -DCAMERAVFX_VFX_RUNTIME_DIR=<目录>`。
 * 程序先找环境变量 `CAMERAVFX_VFX_RUNTIME` 指向的目录，再找 exe 旁的 `nvvfx_runtime\`。
 
+### 两个裁剪版本
+
+上面的 `default` 预设带全部功能。另有两个预设，各自编译到自己的目录，互不影响：
+
+| 预设 | 用途 | 有 | 没有 | 输出 |
+|---|---|---|---|---|
+| `game` | 打游戏 | 补帧 / 超分 / HDR、终端表盘（延迟版面） | 画面控件、截图、Claude | `build-game\Release\CameraVFX.exe` |
+| `office` | 办公 | 画面控件、截图、Claude、终端表盘（状态版面） | 补帧 / 超分 / HDR（不需要 NVIDIA 运行时） | `build-office\Release\CameraVFX.exe` |
+
+```powershell
+cmake --preset game
+cmake --build --preset game
+cmake --preset office
+cmake --build --preset office
+```
+
+对应四个 CMake 开关，可以自行组合：`CAMERAVFX_VFX`、`CAMERAVFX_TUI`（关掉后只有纯文本日志）、`CAMERAVFX_OVERLAY`、`CAMERAVFX_AGENT`（后者依赖 `CAMERAVFX_OVERLAY`）。没有 VFX 的版本仍然认识 `fg`、`sr`、`hdr` 这些选项，只是启动时提示一句并忽略，所以两个版本可以共用同一份 ini。
+
 ## 安装 / 换机器
 
 ```powershell
@@ -60,6 +78,7 @@ cmake --install build --config Release --prefix dist\CameraVFX
 ```
 CameraVFX.exe       静态链接 MSVC 运行库，不需要 VC++ 运行库安装包
 CameraVFX.ini
+prompts\            预设 Prompt，一个文件一个
 nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 ```
 
@@ -101,9 +120,14 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 
 ## 按键与设置弹窗
 
-**s** 打开设置弹窗，**m** 静音，**esc** 或 Ctrl+C 退出。视频窗口里 esc 和 m 同样有效。视频窗口里另有 **c** 截图、**tab** 开关 Claude 面板，见下一节。
+**s** 打开设置弹窗，**m** 静音，**esc** 或 Ctrl+C 退出。视频窗口里 esc 和 m 同样有效。视频窗口里的画面控件（截图、Claude 面板）见下一节。
 
-弹窗在终端表盘里：j/k 移动，h/l 改值，空格开关，回车执行，s 或 esc 关闭。
+弹窗在终端表盘里：j/k 移动，h/l 改值，空格开关，回车执行，s 或 esc 关闭。终端表盘只用键盘操作。
+
+表盘有两种版面，`dashboard = latency|status|auto` 选择：
+
+* `latency`：延迟大数字和构成、GPU 预算、历史曲线，加上设置和日志。带 VFX 的版本默认用它。
+* `status`：只有接了什么、开了什么（采集、输出、音频、截图数量、Claude 状态）、设置和日志，不显示延迟。没有 VFX 的版本默认用它。
 
 | 组 | 项 |
 |---|---|
@@ -117,15 +141,32 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 
 ## 截图与 Claude
 
-在视频窗口里移动鼠标会出现工具条（截图 / 面板 / 新对话），3 秒不动自动隐藏。`--no-gui` 关掉全部画面控件。
+画面上的控件按电视来设计：用鼠标、触屏或手柄就能完成全部操作，不需要键盘。动一下鼠标、点一下屏幕或按一下手柄，左上角出现工具条（截图 / Claude / 新对话 / 隐藏），5 秒没有操作自动隐藏。`--no-gui` 关掉全部画面控件。
 
-* **截图**：按 **c** 或点"截图"，画面冻结并变暗；拖动选出区域，或按 **Enter** 取全画面；**Esc** 或右键取消。松开后在选区旁弹出菜单，点一项或按数字键：**0** 仅保存，**1–9** 保存并把截图连同对应的预设 Prompt 发给 Claude。
+| 操作 | 鼠标 / 触屏 | 手柄（XInput） | 键盘（可选） |
+|---|---|---|---|
+| 打开 / 关闭 Claude 面板 | 点"Claude"，面板右上角 ✕ | Menu 键，B 关闭 | Tab |
+| 用预设提问（全画面） | 点面板底部的预设按钮 | 方向键选中，A | |
+| 截图选区 | 点"截图"，拖出区域，或点"全画面" | X，左摇杆移动选区、右摇杆改大小，A 确认 | c，Enter 取全画面 |
+| 选区后的菜单 | 点"仅保存"、某个预设或"取消" | 方向键选中，A | 0 仅保存，1–9 预设 |
+| 翻看回答 | 在面板里上下拖动，或滚轮 | 右摇杆 | |
+| 取消 / 返回 | 点"取消"，或右键 | B | Esc |
+| 隐藏 / 显示全部控件 | 点"隐藏"；隐藏后点"显示控件" | Y | h |
+
+* **隐藏**：隐藏后工具条、Claude 面板和提示都不再出现，画面保持干净；动一下鼠标或手柄时左上角只出现一个"显示控件"按钮，点它恢复原样（面板里的内容还在）。隐藏期间到达的回答不会丢。
+* **预设 Prompt**：exe 旁的 `prompts\` 文件夹（`prompts` 可以指定别的文件夹），里面每个 `.md` 或 `.txt` 文件就是一个按钮，最多 9 个，改完重启生效。
+  * 文件名是按钮上的名称，开头的数字只决定顺序、不显示：`1 讲解画面.md` 的按钮是"讲解画面"。
+  * 文件内容整个就是发给 Claude 的 Prompt，没有任何语法。
+  * 文件名以 `_` 开头的不加载，可以用来临时停用一个预设。
+  * 面板底部的按钮一点就截取当前全画面并提问；先选区再点菜单里的预设，则只问那一块。
+* **回答**：显示在右侧面板里，按 Markdown 排版（标题、粗体 / 斜体、行内代码、代码块、列表、引用、分隔线、链接文字；表格按行显示，不对齐列）。
 * **保存位置**：exe 旁的 `screenshots\年-月-日\时分秒-毫秒.png`，`screenshot-dir` 可以改。存的是 VFX 之前的源画面，不含画面上的控件。
-* **预设 Prompt**：exe 旁的 `CameraVFX.prompts.txt`（`prompts` 可以指定别的文件），每个 `[名称]` 一段，最多 9 个，改完重启生效。
-* **Claude**：需要本机装好并登录 [Claude Code](https://code.claude.com/docs/en/setup)（`claude` 在 PATH 里）。第一次发送预设时启动子进程，回答显示在右侧面板里，滚轮翻看；同一会话里连续提问会带着上下文，"新对话"重新开始。`--no-agent` 只保留截图。
+* **Claude**：需要本机装好并登录 [Claude Code](https://code.claude.com/docs/en/setup)（`claude` 在 PATH 里）。第一次提问时启动子进程；同一会话里连续提问会带着上下文，"新对话"重新开始。`--no-agent` 只保留截图。
 * 子进程命令由 `agent-command` 决定，默认 `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto`，在截图目录里运行。想换模型或限制工具就在这里加参数，例如末尾加 `--model haiku` 或 `--tools "Read,WebSearch,WebFetch"`。
 
 注意两点：auto 权限模式下 Claude Code 可以自行使用工具（执行命令、读写文件、联网），而发给它的截图内容来自屏幕，画面里的文字有可能被它当成指令；每次提问按你 Claude Code 的默认模型计费，面板里每条回答下面写着耗时和费用。
+
+画面控件和 Claude 这两部分都是编译期可选的，见"快速开始"里的两个裁剪版本。
 
 ## 测量与测试
 
@@ -133,7 +174,8 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 * `--csv 文件`：逐帧时间记录；`--report-detail`：每次状态都打印分段 p50 / p99 表。指标定义见 [DESIGN.md](docs/DESIGN.md)。
 * `tools/bench.sh [秒数]`（Git Bash）：依次跑直通、补帧、全链路等配置，结果写到 `out/bench/`。exe 位置可用 `CAMERAVFX_EXE` 指定。
 * HDMI 回环：`--timecode` 在画面顶部画时间码条，把显卡输出接回采集卡，加 `--decode-timecode` 即得到上屏到采集的延迟。`--marker` 画一个闪烁方块，供光电二极管或慢动作拍摄校准。
-* `ctest --preset release`：`pacing_test`（出帧节奏仿真）、`startup_test`（真实开机过程回归）、`repeat_test`（重复帧检测）、`glitch_test`（坏帧检测）、`log_test`（异步日志）、`agent_test`（JSON 解析与预设文件）。
+* `ctest --preset release`：`pacing_test`（出帧节奏仿真）、`startup_test`（真实开机过程回归）、`repeat_test`（重复帧检测）、`glitch_test`（坏帧检测）、`log_test`（异步日志）、`markdown_test`（Markdown 解析）、`overlay_test`（画面控件的手柄 / 指针 / 按键流程）、`agent_test`（JSON 解析与预设文件）。
+* `overlay_demo 输出.png 步骤...`：不开窗口，按步骤操作画面控件（`click:600,50`、`key:c`、`pad:hide`、`answer:标题=Markdown`…）后把叠加层渲染成一张 PNG，用来检查界面。
 * `CameraVFX.exe --selftest`：补帧画质对真值的 PSNR、超分 / TrueHDR 耗时、HDR 通道顺序、时间码编解码，不需要采集卡。
 * `audio_test`：对真实音频设备测试；`tui_demo`：表盘演示。
 

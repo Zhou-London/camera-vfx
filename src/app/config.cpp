@@ -1,5 +1,5 @@
 #include "config.h"
-#include "ui/telemetry.h"
+#include "model/settings.h"
 #include "vfx/vfx_quality.h"
 #include <algorithm>
 #include <cerrno>
@@ -304,7 +304,7 @@ struct KeyName {
     const char* name;
     int key;
 };
-constexpr KeyName kKeyNames[] = {{"esc", VK_ESCAPE}, {"m", 'M'}, {"c", 'C'}, {"tab", VK_TAB}, {"enter", VK_RETURN}};
+constexpr KeyName kKeyNames[] = {{"esc", VK_ESCAPE}, {"m", 'M'}, {"c", 'C'}, {"h", 'H'}, {"tab", VK_TAB}, {"enter", VK_RETURN}};
 
 std::optional<KeyScriptStep> ParseKeyScriptStep(std::string_view item) {
     const size_t colon = item.find(':');
@@ -464,10 +464,16 @@ const std::vector<OptionDef>& Table() {
         {"agent", kNoneArg, kAssist, "offer the preset prompts that send a screenshot to Claude Code", Switch(&Options::agent)},
         {"agent-command", "COMMAND", kAssist, "command line that starts Claude Code speaking stream-json on stdin / stdout; it runs in the screenshot folder",
          Text(&Options::agentCommand)},
-        {"prompts", "FILE", kAssist, "preset prompts, one [label] section each (empty: CameraVFX.prompts.txt next to CameraVFX.exe)", Text(&Options::prompts)},
+        {"prompts", "DIR", kAssist,
+         "folder of preset prompts, one .md or .txt file each: the file name is the button, a leading number sets the order (empty: prompts next to CameraVFX.exe)",
+         Text(&Options::prompts)},
 
         {"ui", "auto|tui|plain", kLogging, "terminal dashboard or plain log lines (auto: the dashboard on an interactive console)",
          Choice(&Options::ui, std::vector<std::pair<const char*, UiMode>>{{"auto", UiMode::Auto}, {"tui", UiMode::Tui}, {"plain", UiMode::Plain}})},
+        {"dashboard", "auto|latency|status", kLogging,
+         "what the terminal dashboard shows: latency, GPU budget and history, or only what is connected and switched on (auto: latency in a build with VFX)",
+         Choice(&Options::dashboard, std::vector<std::pair<const char*, DashboardChoice>>{
+                                         {"auto", DashboardChoice::Auto}, {"latency", DashboardChoice::Latency}, {"status", DashboardChoice::Status}})},
         {"log-level", "debug|info|warn|error", kLogging, "console and file log level",
          Choice(&Options::logLevel, std::vector<std::pair<const char*, LogLevel>>{
                                         {"debug", LogLevel::Debug}, {"info", LogLevel::Info}, {"warn", LogLevel::Warn}, {"error", LogLevel::Error}})},
@@ -477,7 +483,7 @@ const std::vector<OptionDef>& Table() {
         {"warmup", "SEC", kLogging, "reset the statistics once after SEC seconds", Number(&Options::warmupSec, 0, 3600)},
         {"duration", "SEC", kLogging, "run for SEC seconds, then exit (0: until esc)", Number(&Options::durationSec, 0, kMaxSeconds)},
         {"key-script", "SEC:STEP,...", kLogging,
-         "SEC seconds after the start press a key (esc, m, c, tab, enter, 0-9), run an action (print-stats, reset-stats, save) or set a popup setting, "
+         "SEC seconds after the start press a key (esc, m, c, h, tab, enter, 0-9), run an action (print-stats, reset-stats, save) or set a popup setting, "
          "e.g. 10:fg-quality=medium,20:format=nv12,30:esc",
          KeyScriptCodec()},
         {"csv", "FILE", kLogging, "per-output-frame timing log", Text(&Options::csv)},
@@ -650,7 +656,15 @@ std::string HelpText(const OptionDef& d, const Options& defaults) {
 }
 
 void PrintUsage() {
-    constexpr std::pair<const char*, const char*> kKeys[] = {{"s", "settings (terminal dashboard)"}, {"m", "mute"}, {"c", "screenshot"}, {"tab", "Claude panel"}, {"esc", "quit"}};
+    constexpr std::pair<const char*, const char*> kKeys[] = {{"s", "settings (terminal dashboard)"}, {"m", "mute"},
+#if CAMERAVFX_OVERLAY
+                                                             {"c", "screenshot"},
+                                                             {"h", "hide or show the controls"},
+#endif
+#if CAMERAVFX_AGENT
+                                                             {"tab", "Claude panel"},
+#endif
+                                                             {"esc", "quit"}};
     const Options defaults;
     std::string out;
     out += style::Bold(style::Accent("CameraVFX")) + " - capture -> frame generation -> super resolution -> HDR -> low-latency display\n\n";

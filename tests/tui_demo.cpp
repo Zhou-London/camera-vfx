@@ -14,6 +14,8 @@ using namespace cameravfx;
 
 namespace {
 
+DashboardLayout g_layout = DashboardLayout::Latency;
+
 const char* const kFgQualities[] = {"low", "medium", "high"};
 const double kFgCostMs[] = {1.1, 2.5, 6.9};
 const char* const kSrQualities[] = {"hb-medium", "hb-high", "hb-ultra", "streaming-ultra"};
@@ -98,6 +100,16 @@ struct SimApp {
         s.audioIn = "HDMI (UGREEN 25173)"; s.audioOut = "LG TV (HDMI)";
         s.stages = {9.8, 0.21, fgOn ? kFgCostMs[fgQuality] : kUnknownMs, srOn ? kSrCostMs[srQuality] : kUnknownMs, kOtherGpuMs};
         if (GpuMs() > s.gpuBudgetMs) s.notice = "GPU 耗时超过帧预算，正在跳帧：降低补帧或超分档位";
+        if (g_layout == DashboardLayout::Status) {
+            s.fg = s.sr = s.hdr = s.fgActive = false;
+            s.outputSize = s.sourceSize;
+            s.mode = "fixed";
+            s.outFps = 60;
+            s.notice.clear();
+            s.screenshotDir = "C:\\Users\\me\\CameraVFX\\screenshots";
+            s.screenshots = 7;
+            s.assistant = "回答中…";
+        }
         return s;
     }
 
@@ -230,6 +242,7 @@ int RunRender(const std::vector<std::pair<int, int>>& sizes, long frames, bool a
     const double duration = SimulatedSecondsFor(frames, kStep);
     Telemetry tel;
     Dashboard dash;
+    dash.SetLayout(g_layout);
     SimApp app;
     const int64_t f = Qpc::Freq();
     const int64_t q0 = Qpc::Now() - (int64_t)(duration * (double)f);
@@ -361,7 +374,7 @@ int RunLive(double seconds, double hz, const std::string& keys, const std::strin
     GetConsoleMode(hin, &inBefore);
     GetConsoleMode(hout, &outBefore);
     const UINT cpBefore = GetConsoleOutputCP();
-    dash.Start(&tel);
+    dash.Start(&tel, g_layout);
     sim.th = std::thread([&] { sim.Run(); });
     const int64_t t0 = Qpc::Now(), end = t0 + Qpc::FromMs(seconds * 1000);
     const auto script = ParseKeys(keys);
@@ -417,6 +430,7 @@ int main(int argc, char** argv) {
         else if (a == "--hz") hz = atof(next());
         else if (a == "--out") out = next();
         else if (a == "--keys") keys = next();
+        else if (a == "--layout") g_layout = std::string(next()) == "status" ? DashboardLayout::Status : DashboardLayout::Latency;
         else { fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
     }
     if (live) return RunLive(std::max(seconds, 0.0), hz, keys, out);
@@ -424,7 +438,7 @@ int main(int argc, char** argv) {
         if (ansi < 0) { DWORD m; ansi = GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &m) ? 1 : 0; }
         return RunRender(sizes, frames, ansi > 0, popupOpen);
     }
-    fprintf(stderr, "usage: tui_demo --render 120x36[,80x24] [--frames N] [--plain|--ansi] [--popup]\n"
-                    "       tui_demo --live [--seconds N] [--hz 120] [--keys 3:s,5:m,9:esc] [--out report.txt]\n");
+    fprintf(stderr, "usage: tui_demo --render 120x36[,80x24] [--frames N] [--plain|--ansi] [--popup] [--layout latency|status]\n"
+                    "       tui_demo --live [--seconds N] [--hz 120] [--keys 3:s,5:m,9:esc] [--out report.txt] [--layout latency|status]\n");
     return 2;
 }

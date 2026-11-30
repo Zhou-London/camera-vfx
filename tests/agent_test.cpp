@@ -3,6 +3,7 @@
 #include "agent/presets.h"
 #include "util/common.h"
 #include <cstdio>
+#include <filesystem>
 
 using namespace cameravfx;
 
@@ -31,17 +32,31 @@ bool TestJsonQuote() {
     return quoted == "\"行1\\n\\\"引号\\\"\\\\\\t\\u0001\"" && back && back->Str() == "行1\n\"引号\"\\\t\x01";
 }
 
+void WriteFile(const std::filesystem::path& path, const char* text) {
+    if (FILE* f = _wfopen(path.c_str(), L"wb")) {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+
 bool TestPresets() {
-    const std::wstring path = ExeDir() + L"\\agent_test_prompts.txt";
-    FILE* f = _wfopen(path.c_str(), L"wb");
-    if (!f) return false;
-    fputs("\xEF\xBB\xBF# comment\r\nignored before the first section\r\n[ 讲解 ]\r\n第一行\r\n\r\n第二行\r\n# skipped\r\n[empty]\r\n\r\n[翻译]\r\n只输出译文\r\n", f);
-    fclose(f);
-    const std::vector<Preset> presets = LoadPresets(path);
-    _wremove(path.c_str());
-    const std::vector<Preset> fallback = LoadPresets(path);
-    return presets.size() == 2 && presets[0].label == "讲解" && presets[0].prompt == "第一行\n\n第二行" && presets[1].label == "翻译" &&
-           presets[1].prompt == "只输出译文" && fallback.size() == 1;
+    const std::filesystem::path folder = std::filesystem::path(ExeDir()) / L"agent_test_prompts";
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    const std::vector<Preset> fallback = LoadPresets(folder);
+    std::filesystem::create_directories(folder / L"子文件夹", ec);
+    WriteFile(folder / L"10 最后.md", "排在 2 后面");
+    WriteFile(folder / L"2-翻译文字.TXT", "\xEF\xBB\xBF\r\n# 标题可以用井号\r\n[方括号也行]\r\n\r\n只输出译文\r\n\r\n");
+    WriteFile(folder / L"1 讲解画面.md", "第一行\n第二行");
+    WriteFile(folder / L"没有编号.md", "排在有编号的后面");
+    WriteFile(folder / L"_停用.md", "不出现");
+    WriteFile(folder / L"3 空的.md", "  \r\n");
+    WriteFile(folder / L"说明.docx", "不是预设");
+    const std::vector<Preset> presets = LoadPresets(folder);
+    std::filesystem::remove_all(folder, ec);
+    return fallback.size() == 1 && presets.size() == 4 && presets[0].label == "讲解画面" && presets[0].prompt == "第一行\n第二行" &&
+           presets[1].label == "翻译文字" && presets[1].prompt == "# 标题可以用井号\n[方括号也行]\n\n只输出译文" && presets[2].label == "最后" &&
+           presets[3].label == "没有编号";
 }
 
 }
@@ -51,7 +66,7 @@ int main() {
     check::Expect(TestJson(), "json: nested values, escapes and surrogate pairs");
     check::Expect(TestJsonRejects(), "json: malformed documents are rejected");
     check::Expect(TestJsonQuote(), "json: quoting round-trips");
-    check::Expect(TestPresets(), "presets: sections, comments, BOM, fallback");
+    check::Expect(TestPresets(), "presets: one file each, order, labels, skipped files, fallback");
     LogShutdown();
     return check::Summary();
 }

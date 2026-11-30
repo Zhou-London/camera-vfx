@@ -73,7 +73,9 @@ void App::HandleKeys() {
 }
 
 void App::PressWindowKey(int key) {
+#if CAMERAVFX_OVERLAY
     if (guiOn_ && gui_.OnKey(key)) return;
+#endif
     PressKey(key);
 }
 

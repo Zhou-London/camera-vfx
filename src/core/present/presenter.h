@@ -12,6 +12,7 @@ struct PresenterOptions {
     bool hdr = false;
 };
 
+#if CAMERAVFX_OVERLAY
 struct MouseEvent {
     enum class Kind : uint8_t { Move, Down, Up, Wheel };
     Kind kind = Kind::Move;
@@ -19,6 +20,7 @@ struct MouseEvent {
     bool right = false;
     int wheel = 0;
 };
+#endif
 
 class Presenter {
 public:
@@ -39,12 +41,16 @@ public:
     UINT LastPresentCount() const;
     void SetTitle(const char* title);
     int PopKey() { return std::exchange(key_, 0); }
+#if CAMERAVFX_OVERLAY
     bool PopMouse(MouseEvent& e);
     void SetCursorVisible(bool visible);
+#endif
 
 private:
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+#if CAMERAVFX_OVERLAY
     void PushMouse(MouseEvent::Kind kind, LPARAM clientPos, bool right, int wheel);
+#endif
     bool PickOutput(int monitorIndex, bool wantHdr, RECT& desktop);
     bool OpenWindow(HINSTANCE inst, bool windowed, const RECT& desktop);
     void CreateSwapChain();
@@ -60,8 +66,10 @@ private:
     bool hdr_ = false, tearing_ = false, quit_ = false, resized_ = false;
     double refreshHz_ = 60.0;
     int key_ = 0;
+#if CAMERAVFX_OVERLAY
     std::deque<MouseEvent> mouse_;
     bool cursorVisible_ = false;
+#endif
 };
 
 }

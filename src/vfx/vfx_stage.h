@@ -1,6 +1,8 @@
 #pragma once
 #include "pipeline/frame_stage.h"
+#if CAMERAVFX_VFX
 #include "vfx_chain.h"
+#endif
 #include <memory>
 #include <optional>
 
@@ -17,6 +19,7 @@ struct VfxOptions {
     std::optional<FrameSize> out;
 };
 
+#if CAMERAVFX_VFX
 class VfxStage final : public FrameStage {
 public:
     explicit VfxStage(const VfxOptions& options) : opt_(options) {}
@@ -54,5 +57,36 @@ private:
     FrameSize outputSize_;
     std::unique_ptr<VfxChain> chain_;
 };
+#else
+// Built without VFX: nothing to load and nothing to process, so the pipeline runs without a stage.
+class VfxStage final : public FrameStage {
+public:
+    explicit VfxStage(const VfxOptions&) {}
+
+    bool Enabled() const { return false; }
+
+    bool Setup(const StageContext&) override { return true; }
+    void Teardown() override {}
+    void WarmUp() override {}
+    FrameSize OutputSize() const override { return {}; }
+    bool CanInterpolate() const override { return false; }
+    bool Interpolating() const override { return false; }
+    void Ingest(const SourceFrame&) override {}
+    StageOutput Process(const SourceFrame&, const SourceFrame*, float) override { return {}; }
+    std::optional<double> CollectGpuMs(StatBook&) override { return std::nullopt; }
+
+    bool FgOn() const { return false; }
+    bool SrOn() const { return false; }
+    void SetFgOn(bool) {}
+    void SetSrOn(bool) {}
+
+    bool Reload(int, int) { return false; }
+    bool Loaded() const { return false; }
+    int FgQuality() const { return 0; }
+    int SrQuality() const { return 0; }
+    double FgLoadMs() const { return 0; }
+    double SrLoadMs() const { return 0; }
+};
+#endif
 
 }

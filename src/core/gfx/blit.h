@@ -17,8 +17,10 @@ struct BlitParams {
     float loadingDim = 0;
     std::optional<float> loadingProgress;
     float loadingTime = 0.f;
+#if CAMERAVFX_OVERLAY
     ID3D11ShaderResourceView* overlay = nullptr;
     std::optional<RECT> spotlight;
+#endif
 };
 
 struct FitRect {

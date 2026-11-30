@@ -1,4 +1,5 @@
 #pragma once
+#include "gamepad.h"
 #include "util/common.h"
 #include <memory>
 #include <optional>
@@ -16,7 +17,7 @@ struct UiMouse {
 };
 
 struct UiAction {
-    enum class Kind { BeginCapture, CancelCapture, Capture, NewChat };
+    enum class Kind { BeginCapture, CancelCapture, Capture, QuickAsk, NewChat };
     static constexpr int kSaveOnly = -1;
     Kind kind = Kind::BeginCapture;
     RECT rect{};
@@ -30,9 +31,11 @@ struct OverlayFrame {
     std::vector<uint8_t> pixels;
 };
 
-// The controls drawn over the picture: toolbar, screenshot selection, preset menu, the panel with Claude's answers.
-// Input and model updates only change state; a thread of its own draws it (Direct2D in software) into
-// premultiplied BGRA frames that the caller uploads. The selection rectangle itself is left to the caller.
+// The controls drawn over the picture, sized for a television: toolbar, screenshot selection, preset menu and the
+// panel with Claude's answers (Markdown). Everything can be reached with a pointer (mouse or touch) or a gamepad;
+// the keyboard only offers shortcuts. Input and model updates only change state; a thread of its own draws it
+// (Direct2D in software) into premultiplied BGRA frames that the caller uploads. The selection rectangle itself
+// is left to the caller.
 class OverlayUi {
 public:
     OverlayUi();
@@ -44,6 +47,7 @@ public:
     void Tick(int64_t now);
     bool OnKey(int vk);
     void OnMouse(const UiMouse& e, int64_t now);
+    void OnPad(const PadEvent& e, int64_t now);
     bool PopAction(UiAction& action);
     void CancelCapture();
 

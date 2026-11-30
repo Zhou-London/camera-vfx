@@ -44,6 +44,14 @@ PipelineOptions PipelineOptionsFrom(const Options& o) {
     return p;
 }
 
+Options Supported(Options o) {
+#if !CAMERAVFX_VFX
+    if (o.fg || o.sr || o.hdr) LOGI("this build has no VFX: fg, sr and hdr are off");
+    o.fg = o.sr = o.hdr = false;
+#endif
+    return o;
+}
+
 VfxOptions VfxOptionsFrom(const Options& o) {
     VfxOptions v;
     v.fg = o.fg;
@@ -59,13 +67,17 @@ VfxOptions VfxOptionsFrom(const Options& o) {
 }
 
 App::App(const Options& options)
-    : options_(options), vfx_(VfxOptionsFrom(options)), pipeline_(PipelineOptionsFrom(options), vfx_.Enabled() ? &vfx_ : nullptr, this) {}
+    : options_(Supported(options)), vfx_(VfxOptionsFrom(options_)), pipeline_(PipelineOptionsFrom(options_), vfx_.Enabled() ? &vfx_ : nullptr, this) {}
 
 App::~App() {
     StopDashboard();
     audio_.Stop();
+#if CAMERAVFX_OVERLAY
     gui_.Stop();
+#endif
+#if CAMERAVFX_AGENT
     agent_.reset();
+#endif
 }
 
 bool App::Init(HINSTANCE inst) {
@@ -81,7 +93,9 @@ bool App::Init(HINSTANCE inst) {
 
 int App::Run() {
     StartDashboard();
+#if CAMERAVFX_OVERLAY
     StartGui();
+#endif
     pipeline_.Start();
     lastReport_ = pipeline_.StartQpc();
     bool audioStarted = false;
@@ -92,7 +106,9 @@ int App::Run() {
         }
         HandleKeys();
         if (g_quitRequested) break;
+#if CAMERAVFX_OVERLAY
         UpdateGui(Qpc::Now());
+#endif
         pipeline_.Step();
         Report(Qpc::Now(), false);
     }
@@ -119,6 +135,7 @@ void App::OnLoadingTick(int64_t now) {
 }
 
 void App::OnFrameShown(const ShownFrame& frame) {
+    if (!frameSamples_) return;
     FrameSample sample;
     sample.qpc = frame.presentCall;
     if (frame.arrivalToShownMs) sample.latencyMs = (float)*frame.arrivalToShownMs;

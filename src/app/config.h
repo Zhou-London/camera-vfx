@@ -11,6 +11,7 @@ namespace cameravfx {
 inline constexpr int kMaxFgMultiplier = 4;
 
 enum class UiMode { Auto, Tui, Plain };
+enum class DashboardChoice { Auto, Latency, Status };
 
 struct KeyScriptStep {
     double atSec = 0;
@@ -64,6 +65,7 @@ struct Options {
     int monitor = 0;
 
     UiMode ui = UiMode::Auto;
+    DashboardChoice dashboard = DashboardChoice::Auto;
     LogLevel logLevel = LogLevel::Info;
     std::string log = "auto";
     double reportSec = 2;

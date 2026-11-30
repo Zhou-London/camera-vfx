@@ -28,7 +28,9 @@ constexpr double kMultiplierCheckMs = 2000;
 constexpr int kYuvRepeatThreshold = 6;
 constexpr int kRgbRepeatThreshold = 8;
 constexpr int64_t kMarkerToggleFrames = 30;
+#if CAMERAVFX_OVERLAY
 constexpr LONG kMinSavedPixels = 2;
+#endif
 
 PipelineListener g_noListener;
 }
@@ -364,16 +366,20 @@ void Pipeline::Render(const OutputSlot& slot) {
         }
         profiler_.Mark(ctx, "gpu.vfx");
     }
+#if CAMERAVFX_OVERLAY
     if (frozen_) {
         image = &frozenTex_;
         encoding = Encoding::SdrGamma;
         generated = false;
     }
+#endif
     BlitParams bp;
     bp.inEnc = encoding;
     bp.outEnc = presenter_.OutputEncoding();
     bp.sdrWhiteNits = (float)opt_.sdrWhiteNits;
+#if CAMERAVFX_OVERLAY
     AddOverlay(bp);
+#endif
     bp.timecode = opt_.timecode;
     bp.timecodeValue = TimecodeAt(slot.vblank);
     bp.marker = opt_.marker;
@@ -474,12 +480,15 @@ void Pipeline::ShowLoading(std::optional<float> progress) {
     bp.loadingDim = pauseValid_ ? kPauseDim : 0.f;
     bp.loadingProgress = progress;
     bp.loadingTime = loading_ ? (float)Qpc::ToSec(Qpc::Now() - loading_->since) : 0.f;
+#if CAMERAVFX_OVERLAY
     AddOverlay(bp);
+#endif
     blit_.Draw(pauseTex_.srv.Get(), pauseTex_.w, pauseTex_.h, presenter_.BackbufferRtv(), presenter_.Width(), presenter_.Height(), bp);
     presenter_.Present(1);
     haveSlot_ = false;
 }
 
+#if CAMERAVFX_OVERLAY
 void Pipeline::AddOverlay(BlitParams& bp) const {
     const bool fits = overlayTex_.w == presenter_.Width() && overlayTex_.h == presenter_.Height();
     if (overlayVisible_ && fits) bp.overlay = overlayTex_.srv.Get();
@@ -522,6 +531,7 @@ bool Pipeline::SaveFrozen(const RECT& windowRect, const std::filesystem::path& p
     SavePngAsync(dev_, crop, path, std::move(done));
     return true;
 }
+#endif
 
 void Pipeline::BeginPause(std::string label) {
     pauseValid_ = false;

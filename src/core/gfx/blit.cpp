@@ -17,7 +17,6 @@ cbuffer Constants : register(b0) {
     uint spotOn; float spotDim; float2 pad;
 };
 Texture2D<float4> Src : register(t0);
-Texture2D<float4> Overlay : register(t1);
 SamplerState LinearClamp : register(s0);
 
 static const float kMarkerSizeFrac = 0.08;
@@ -108,6 +107,8 @@ float4 Picture(float2 p) {
     return float4(PqToSdr(c), 1);
 }
 
+#if OVERLAY
+Texture2D<float4> Overlay : register(t1);
 static const float kSpotBorderPixels = 1.5;
 
 float3 ToBlendSpace(float3 encoded) { return outPq ? PqDecode(encoded) : encoded; }
@@ -131,6 +132,9 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     }
     return float4(FromBlendSpace(c), 1);
 }
+#else
+float4 main(float4 pos : SV_Position) : SV_Target { return Picture(pos.xy); }
+#endif
 )";
 
 constexpr float kIndeterminateProgress = -1.f;
@@ -163,20 +167,29 @@ FitRect FitInto(FrameSize src, FrameSize dst) {
 
 void Blitter::Init(Device& dev) {
     dev_ = &dev;
-    ps_ = dev.CompilePS(kBlitPS, "main", "blit_ps");
+    const D3D_SHADER_MACRO defines[] = {{"OVERLAY", CAMERAVFX_OVERLAY ? "1" : "0"}, {nullptr, nullptr}};
+    ps_ = dev.CompilePS(kBlitPS, "main", "blit_ps", defines);
     constants_ = dev.CreateConstantBuffer(sizeof(BlitConstants));
 }
 
 void Blitter::Draw(ID3D11ShaderResourceView* src, UINT srcW, UINT srcH, ID3D11RenderTargetView* dst, UINT dstW, UINT dstH,
                    const BlitParams& p) {
     const FitRect fit = FitInto({srcW, srcH}, {dstW, dstH});
+#if CAMERAVFX_OVERLAY
+    ID3D11ShaderResourceView* const overlay = p.overlay;
+    const bool spotOn = p.spotlight.has_value();
     const RECT spot = p.spotlight.value_or(RECT{});
+#else
+    ID3D11ShaderResourceView* const overlay = nullptr;
+    const bool spotOn = false;
+    const RECT spot{};
+#endif
     const BlitConstants c{{fit.x0, fit.y0, fit.x1, fit.y1}, p.inEnc == Encoding::Pq, p.outEnc == Encoding::Pq, p.sdrWhiteNits, p.timecode,
                           p.timecodeValue, p.marker, p.markerOn, p.loading, {(float)dstW, (float)dstH}, p.loadingDim, p.loadingProgress.value_or(kIndeterminateProgress),
-                          p.loadingTime, (UINT)kTimecodeBlocks, kTimecodeBandFrac, p.overlay != nullptr,
-                          {(float)spot.left, (float)spot.top, (float)spot.right, (float)spot.bottom}, p.spotlight.has_value(), kSpotlightDim, {0, 0}};
+                          p.loadingTime, (UINT)kTimecodeBlocks, kTimecodeBandFrac, overlay != nullptr,
+                          {(float)spot.left, (float)spot.top, (float)spot.right, (float)spot.bottom}, spotOn, kSpotlightDim, {0, 0}};
     dev_->UpdateCB(constants_.Get(), &c, sizeof(c));
-    ID3D11ShaderResourceView* const inputs[] = {src, p.overlay};
+    ID3D11ShaderResourceView* const inputs[] = {src, overlay};
     dev_->DrawFullscreen(ps_.Get(), constants_.Get(), inputs, dst, dstW, dstH);
 }
 

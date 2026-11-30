@@ -4,8 +4,10 @@
 #include "gfx/blit.h"
 #include "gfx/source_frame.h"
 #include "util/stats.h"
+#if CAMERAVFX_VFX
 #include "vfx/vfx_chain.h"
 #include "vfx/vfx_quality.h"
+#endif
 #include <array>
 #include <cmath>
 #include <format>
@@ -118,6 +120,7 @@ std::vector<uint8_t> AsCapturedYuy2(const Image& bgra, int downscale) {
     return yuy2;
 }
 
+#if CAMERAVFX_VFX
 bool TestFrameGeneration(Device& dev, SyntheticSource& synth, const CaptureMode& mode) {
     struct Generator {
         int fgQuality;
@@ -188,6 +191,8 @@ bool TestFrameGeneration(Device& dev, SyntheticSource& synth, const CaptureMode&
     return ok;
 }
 
+#endif
+
 bool TestTimecode(Device& dev, const CaptureMode& mode) {
     struct TimecodeCase {
         UINT width, height;
@@ -218,6 +223,7 @@ bool TestTimecode(Device& dev, const CaptureMode& mode) {
     return ok;
 }
 
+#if CAMERAVFX_VFX
 void PrintHdrChannels(Device& dev, const SourceFrame& input, const Device::Tex& output) {
     const Image in = ReadBack(dev, input.rgb.tex.Get());
     const Image out = ReadBack(dev, output.tex.Get());
@@ -308,18 +314,23 @@ bool BenchmarkChains(Device& dev, SyntheticSource& synth, const CaptureMode& mod
     }
     return ok;
 }
+#endif
 
 }
 
 bool RunSelfTest(const Options& o) {
     Device dev;
     dev.Create(o.d3dDebug);
+#if CAMERAVFX_VFX
     SyntheticSource synth;
     synth.Init(dev);
     const bool fgOk = TestFrameGeneration(dev, synth, o.capture);
     const bool timecodeOk = TestTimecode(dev, o.capture);
     const bool benchmarkOk = BenchmarkChains(dev, synth, o.capture, o.out.value_or(kBenchmarkOutput));
     const bool ok = fgOk && timecodeOk && benchmarkOk;
+#else
+    const bool ok = TestTimecode(dev, o.capture);
+#endif
     printf("\nselftest: %s\n", ok ? "PASS" : "FAIL");
     return ok;
 }

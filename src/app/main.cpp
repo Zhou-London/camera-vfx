@@ -30,7 +30,9 @@ LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
     char name[MAX_PATH] = "?";
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)address, &module))
         GetModuleFileNameA(module, name, MAX_PATH);
+#if CAMERAVFX_TUI
     RestoreConsoleAfterCrash();
+#endif
     LogFlush(kCrashFlushMs);
     fprintf(stderr, "FATAL exception 0x%08lX at %p (%s+0x%llX)\n", ep->ExceptionRecord->ExceptionCode, address, name,
             (unsigned long long)((uintptr_t)address - (uintptr_t)module));

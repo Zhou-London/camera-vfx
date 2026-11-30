@@ -1,6 +1,10 @@
 {
   "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 26, "patch": 0 },
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 26,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "default",
@@ -8,18 +12,76 @@
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build"
+    },
+    {
+      "name": "game",
+      "displayName": "Gaming: VFX and the terminal dashboard, nothing drawn over the picture",
+      "inherits": "default",
+      "binaryDir": "${sourceDir}/build-game",
+      "cacheVariables": {
+        "CAMERAVFX_VFX": "ON",
+        "CAMERAVFX_OVERLAY": "OFF",
+        "CAMERAVFX_AGENT": "OFF"
+      }
+    },
+    {
+      "name": "office",
+      "displayName": "Office: on-picture controls, screenshots and Claude, no VFX",
+      "inherits": "default",
+      "binaryDir": "${sourceDir}/build-office",
+      "cacheVariables": {
+        "CAMERAVFX_VFX": "OFF",
+        "CAMERAVFX_OVERLAY": "ON",
+        "CAMERAVFX_AGENT": "ON"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "release", "configurePreset": "default", "configuration": "Release" },
-    { "name": "debug", "configurePreset": "default", "configuration": "Debug" }
+    {
+      "name": "release",
+      "configurePreset": "default",
+      "configuration": "Release"
+    },
+    {
+      "name": "debug",
+      "configurePreset": "default",
+      "configuration": "Debug"
+    },
+    {
+      "name": "game",
+      "configurePreset": "game",
+      "configuration": "Release"
+    },
+    {
+      "name": "office",
+      "configurePreset": "office",
+      "configuration": "Release"
+    }
   ],
   "testPresets": [
     {
       "name": "release",
       "configurePreset": "default",
       "configuration": "Release",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "game",
+      "configurePreset": "game",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "office",
+      "configurePreset": "office",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ]
 }

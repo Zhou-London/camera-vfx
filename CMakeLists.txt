@@ -19,17 +19,32 @@ set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-add_subdirectory(third_party/ftxui EXCLUDE_FROM_ALL)
 
-set(cameravfxDefinitions _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+option(CAMERAVFX_VFX "NVIDIA Maxine frame generation, super resolution and TrueHDR" ON)
+option(CAMERAVFX_TUI "Terminal dashboard (telemetry, settings popup)" ON)
+option(CAMERAVFX_OVERLAY "Controls drawn over the picture, region screenshots" ON)
+option(CAMERAVFX_AGENT "Claude Code answers for screenshots (needs CAMERAVFX_OVERLAY)" ON)
+if(CAMERAVFX_AGENT AND NOT CAMERAVFX_OVERLAY)
+  message(STATUS "CAMERAVFX_AGENT needs CAMERAVFX_OVERLAY: building without the agent")
+  set(CAMERAVFX_AGENT OFF)
+endif()
+
+set(cameravfxDefinitions _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
+    CAMERAVFX_VFX=$<BOOL:${CAMERAVFX_VFX}> CAMERAVFX_TUI=$<BOOL:${CAMERAVFX_TUI}> CAMERAVFX_OVERLAY=$<BOOL:${CAMERAVFX_OVERLAY}> CAMERAVFX_AGENT=$<BOOL:${CAMERAVFX_AGENT}>)
 
 # Modules, lowest first. A module sees only what it links:
 #   util  logging, clocks, statistics
 #   core  capture -> pacing -> present pipeline (src/core); no NVIDIA SDK, no terminal UI
 #   vfx   Maxine frame generation / super resolution / TrueHDR, plugged into core as a FrameStage
-#   ui    terminal dashboard over the telemetry model; knows neither core's pipeline nor vfx
+#   model status, settings and per-frame samples as plain data (header only): what every front end shows and sends
+#   ui    terminal dashboard over the model; knows neither core's pipeline nor vfx
 #   gui   controls drawn over the picture (Direct2D in software); produces overlay frames, knows no pipeline
 #   agent Claude Code as a child process (stream-json), preset prompts; knows no pipeline and no UI
+# gui and agent are optional (CAMERAVFX_OVERLAY, CAMERAVFX_AGENT): switched off, they are not built and core
+# compiles without the overlay texture, the mouse events and the frozen-frame screenshot.
+# ui is optional (CAMERAVFX_TUI): switched off, FTXUI is not built and the program logs plain lines.
+# vfx is optional too (CAMERAVFX_VFX): switched off, only its table of quality names is built, VfxStage is an
+# inert stand-in and the NVIDIA runtime is neither copied nor installed.
 #   app   options, settings and status: wires core + vfx + ui together
 add_library(cameravfx_util STATIC
   src/core/util/common.cpp
@@ -64,45 +79,65 @@ target_link_libraries(cameravfx_core PUBLIC
   d3d11 dxgi d3dcompiler mfplat mf mfreadwrite mfuuid ole32 shlwapi windowscodecs winmm user32 avrt cfgmgr32)
 
 add_library(cameravfx_vfx STATIC
-  src/vfx/vfx_chain.cpp
   src/vfx/vfx_quality.cpp
-  src/vfx/vfx_stage.cpp
-  third_party/nvvfx/src/nvVideoEffectsProxy.cpp
-  third_party/nvvfx/src/nvCVImageProxy.cpp
 )
-target_include_directories(cameravfx_vfx PUBLIC src PRIVATE third_party/nvvfx/include)
+target_include_directories(cameravfx_vfx PUBLIC src)
 target_link_libraries(cameravfx_vfx PUBLIC cameravfx_core)
+if(CAMERAVFX_VFX)
+  target_sources(cameravfx_vfx PRIVATE
+    src/vfx/vfx_chain.cpp
+    src/vfx/vfx_stage.cpp
+    third_party/nvvfx/src/nvVideoEffectsProxy.cpp
+    third_party/nvvfx/src/nvCVImageProxy.cpp
+  )
+  target_include_directories(cameravfx_vfx PRIVATE third_party/nvvfx/include)
+endif()
 
-add_library(cameravfx_ui STATIC
-  src/ui/dashboard.cpp
-)
-target_include_directories(cameravfx_ui PUBLIC src)
-target_link_libraries(cameravfx_ui PUBLIC cameravfx_util PRIVATE ftxui::component ftxui::dom ftxui::screen)
-
-add_library(cameravfx_gui STATIC
-  src/gui/overlay_ui.cpp
-)
-target_include_directories(cameravfx_gui PUBLIC src)
-target_link_libraries(cameravfx_gui PUBLIC cameravfx_util PRIVATE d2d1 dwrite windowscodecs ole32)
-
-add_library(cameravfx_agent STATIC
-  src/agent/claude_session.cpp
-  src/agent/image_payload.cpp
-  src/agent/json.cpp
-  src/agent/presets.cpp
-)
-target_include_directories(cameravfx_agent PUBLIC src)
-target_link_libraries(cameravfx_agent PUBLIC cameravfx_util PRIVATE windowscodecs ole32 oleaut32)
+add_library(cameravfx_model INTERFACE)
+target_include_directories(cameravfx_model INTERFACE src)
+target_link_libraries(cameravfx_model INTERFACE cameravfx_util)
 
 add_library(cameravfx_app STATIC
   src/app/app.cpp
-  src/app/app_assist.cpp
   src/app/app_settings.cpp
   src/app/app_status.cpp
   src/app/config.cpp
   src/app/selftest.cpp
 )
-target_link_libraries(cameravfx_app PUBLIC cameravfx_core cameravfx_vfx cameravfx_ui cameravfx_gui cameravfx_agent)
+target_link_libraries(cameravfx_app PUBLIC cameravfx_core cameravfx_vfx cameravfx_model)
+
+if(CAMERAVFX_TUI)
+  add_subdirectory(third_party/ftxui EXCLUDE_FROM_ALL)
+  add_library(cameravfx_ui STATIC
+    src/ui/dashboard.cpp
+  )
+  target_link_libraries(cameravfx_ui PUBLIC cameravfx_model PRIVATE ftxui::component ftxui::dom ftxui::screen)
+  target_link_libraries(cameravfx_app PUBLIC cameravfx_ui)
+endif()
+
+if(CAMERAVFX_OVERLAY)
+  add_library(cameravfx_gui STATIC
+    src/gui/gamepad.cpp
+    src/gui/markdown.cpp
+    src/gui/overlay_ui.cpp
+  )
+  target_include_directories(cameravfx_gui PUBLIC src)
+  target_link_libraries(cameravfx_gui PUBLIC cameravfx_util PRIVATE d2d1 dwrite windowscodecs ole32 xinput)
+  target_sources(cameravfx_app PRIVATE src/app/app_assist.cpp)
+  target_link_libraries(cameravfx_app PUBLIC cameravfx_gui)
+endif()
+
+if(CAMERAVFX_AGENT)
+  add_library(cameravfx_agent STATIC
+    src/agent/claude_session.cpp
+    src/agent/image_payload.cpp
+    src/agent/json.cpp
+    src/agent/presets.cpp
+  )
+  target_include_directories(cameravfx_agent PUBLIC src)
+  target_link_libraries(cameravfx_agent PUBLIC cameravfx_util PRIVATE windowscodecs ole32 oleaut32)
+  target_link_libraries(cameravfx_app PUBLIC cameravfx_agent)
+endif()
 
 add_executable(CameraVFX src/app/main.cpp)
 target_link_libraries(CameraVFX PRIVATE cameravfx_app)
@@ -113,15 +148,17 @@ if(multiConfig)
   set(builtConfigs ${CMAKE_CONFIGURATION_TYPES})
 endif()
 foreach(config IN LISTS builtConfigs)
-  foreach(settingsFile CameraVFX.ini CameraVFX.prompts.txt)
-    if(NOT EXISTS "${PROJECT_BINARY_DIR}/${config}/${settingsFile}")
-      file(COPY "${PROJECT_SOURCE_DIR}/${settingsFile}" DESTINATION "${PROJECT_BINARY_DIR}/${config}")
-    endif()
-  endforeach()
+  if(NOT EXISTS "${PROJECT_BINARY_DIR}/${config}/CameraVFX.ini")
+    file(COPY "${PROJECT_SOURCE_DIR}/CameraVFX.ini" DESTINATION "${PROJECT_BINARY_DIR}/${config}")
+  endif()
+  if(CAMERAVFX_AGENT AND NOT EXISTS "${PROJECT_BINARY_DIR}/${config}/prompts")
+    file(COPY "${PROJECT_SOURCE_DIR}/prompts" DESTINATION "${PROJECT_BINARY_DIR}/${config}")
+  endif()
 endforeach()
 
 file(GLOB_RECURSE vfxRuntimeFiles CONFIGURE_DEPENDS "${CAMERAVFX_VFX_RUNTIME_DIR}/*")
-if(EXISTS "${CAMERAVFX_VFX_RUNTIME_DIR}/NVVideoEffects.dll")
+if(NOT CAMERAVFX_VFX)
+elseif(EXISTS "${CAMERAVFX_VFX_RUNTIME_DIR}/NVVideoEffects.dll")
   set(vfxRuntimeCopy "${cameravfxBinDir}/nvvfx_runtime")
   add_custom_command(
     OUTPUT "${vfxRuntimeCopy}/copied.stamp"
@@ -140,8 +177,13 @@ else()
 endif()
 
 install(TARGETS CameraVFX RUNTIME DESTINATION .)
-install(FILES CameraVFX.ini CameraVFX.prompts.txt DESTINATION .)
-install(DIRECTORY "${CAMERAVFX_VFX_RUNTIME_DIR}/" DESTINATION nvvfx_runtime)
+install(FILES CameraVFX.ini DESTINATION .)
+if(CAMERAVFX_AGENT)
+  install(DIRECTORY prompts/ DESTINATION prompts)
+endif()
+if(CAMERAVFX_VFX)
+  install(DIRECTORY "${CAMERAVFX_VFX_RUNTIME_DIR}/" DESTINATION nvvfx_runtime)
+endif()
 
 enable_testing()
 foreach(test pacing_test startup_test repeat_test glitch_test)
@@ -159,9 +201,23 @@ foreach(tool audio_test pipeline_demo)
   target_link_libraries(${tool} PRIVATE cameravfx_core)
 endforeach()
 
-add_executable(agent_test tests/agent_test.cpp)
-target_link_libraries(agent_test PRIVATE cameravfx_agent)
-add_test(NAME agent_test COMMAND agent_test)
+if(CAMERAVFX_OVERLAY)
+  foreach(test markdown_test overlay_test)
+    add_executable(${test} tests/${test}.cpp)
+    target_link_libraries(${test} PRIVATE cameravfx_gui)
+    add_test(NAME ${test} COMMAND ${test})
+  endforeach()
+  add_executable(overlay_demo tests/overlay_demo.cpp)
+  target_link_libraries(overlay_demo PRIVATE cameravfx_gui windowscodecs ole32)
+endif()
 
-add_executable(tui_demo tests/tui_demo.cpp)
-target_link_libraries(tui_demo PRIVATE cameravfx_ui)
+if(CAMERAVFX_AGENT)
+  add_executable(agent_test tests/agent_test.cpp)
+  target_link_libraries(agent_test PRIVATE cameravfx_agent)
+  add_test(NAME agent_test COMMAND agent_test)
+endif()
+
+if(CAMERAVFX_TUI)
+  add_executable(tui_demo tests/tui_demo.cpp)
+  target_link_libraries(tui_demo PRIVATE cameravfx_ui)
+endif()

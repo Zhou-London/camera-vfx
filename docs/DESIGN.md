@@ -36,26 +36,32 @@ src/core/   采集核心链路：采集 → 节奏 → 呈现，外加声音（c
             pipeline/pipeline.h     Pipeline：Step() 一次走完 等待 → 取帧 → 节奏 → [FrameStage] → Blit → Present
             pipeline/frame_stage.h  FrameStage：节奏与 Blit 之间唯一的处理插槽
 src/vfx/    VFX 功能：Maxine 补帧 / 超分 / TrueHDR（cameravfx_vfx），VfxStage 实现 FrameStage
-src/ui/     TUI：终端表盘（cameravfx_ui），只认 Telemetry 里的数据模型
-src/gui/    画面上的控件（cameravfx_gui）：工具条、截图选区菜单、Claude 回答面板，产出叠加层图像
+src/model/  数据模型（cameravfx_model，只有头文件）：状态、设置项与设置命令、逐帧延迟样本，以及渲染线程和界面线程之间的 Telemetry 通道
+src/ui/     TUI：终端表盘（cameravfx_ui），只认 model；面板按版面组合（latency / status）
+src/gui/    画面上的控件（cameravfx_gui）：工具条、截图选区菜单、Claude 回答面板（Markdown）、手柄输入，产出叠加层图像
 src/agent/  Claude Code 子进程（cameravfx_agent）：stream-json 收发、预设 Prompt、截图编码
 src/app/    组装：选项、设置菜单、状态与报告（cameravfx_app），把以上各模块接起来
 ```
 
-依赖只有一个方向：`util ← core ← vfx`，`util ← ui`，`util ← gui`，`util ← agent`，`app` 在最上面。
+依赖只有一个方向：`util ← core ← vfx`，`util ← model ← ui`，`util ← gui`，`util ← agent`，`app` 在最上面。
 
 * core 不认识 NVIDIA SDK 和 FTXUI，include 路径里只有 `src/core`。不给 FrameStage 时就是纯采集 → 显示：`tests/pipeline_demo.cpp` 只链接 core。
 * Pipeline 向外通知走 `PipelineListener`（暂停 / 恢复、加载画面的每一帧、每个上屏帧、倍数被 GPU 压低、被 DWM 合成），状态通过只读访问器取。它不产生界面文字。
 * VfxStage 管模型加载与档位、补帧 / 超分开关、输出尺寸。换档由 app 发起，用 Pipeline 的暂停原语（`BeginPause` / `WhileLoading` / `EndPause`）盖住加载过程。
-* ui 只依赖 util：Dashboard 读 `AppStatus` / `SettingItem` / `FrameSample`，写按键和 `SettingCmd`。`tests/tui_demo.cpp` 只链接 ui。
+* ui 只依赖 model：Dashboard 读 `AppStatus` / `SettingItem` / `FrameSample`，写按键和 `SettingCmd`。`tests/tui_demo.cpp` 只链接 ui。表盘是底层工具，只用键盘。
+* 表盘的面板（标题栏、延迟、GPU 构成、历史、设置 / 状态、日志、设置弹窗）按版面取用：`latency` 是测量仪表；`status` 只有状态、设置和日志，不需要逐帧样本，此时 app 不往 Telemetry 里推 `FrameSample`。`CAMERAVFX_TUI=OFF` 时 ui 模块和 FTXUI 都不参与构建，model 仍在，状态照常发布，按键脚本照常可用。
 * gui 和 agent 也只依赖 util，互相不认识，也不认识 Pipeline。core 为它们各留了一个通用出口：窗口的鼠标 / 按键事件，和一张按脏矩形更新、在 Blit 里合成的叠加层纹理（外加一个选区高亮矩形）；截图走 `Freeze` / `SaveFrozen`。
 * app 是唯一同时认识所有模块的地方：把 `Options` 拆成 `PipelineOptions` 和 `VfxOptions`，填 `AppStatus`，生成并执行设置菜单，把窗口输入转给 gui、把截图交给 agent、把回答送回 gui。
 
 ### 画面上的控件与截图
 
+* 默认场景是电视：控件尺寸按 1080p 高度为基准整体缩放，所有功能都有可点的按钮，指针（鼠标、触屏合成的鼠标消息）和手柄是主要输入，键盘只是快捷键。手柄走 XInput，在自己的线程上读，方向键 / 左摇杆在可操作项之间按方向移动焦点，A 触发，B 返回；截图时两根摇杆移动和缩放选区。指针和手柄走同一个"触发某一项"的入口。
+* 整个控件层可以隐藏：隐藏后只在有输入时显示一个恢复按钮，面板状态和已有回答保留。截图和开面板的快捷键会先恢复显示。
 * 控件在自己的线程上用 Direct2D 软件渲染到一张与窗口等大的预乘 BGRA 位图，只把变化的矩形交出来；渲染线程每帧最多做一次 `UpdateSubresource`，然后在 Blit 着色器里和画面混合（HDR 输出时在线性光下混合）。拖动选区时的变暗和边框由着色器按一个矩形参数画，不需要上传。
-* 按 c 进入截图：画面冻结在最新的源内容帧上（VFX 之前、源分辨率、SDR），所以存下来的就是选区里的原始采集内容，不含控件。采集、节奏和声音在冻结期间照常运行。
+* 回答按 Markdown 的常用子集解析成块（标题、段落、列表项、引用、代码块、分隔线、表格行）和行内样式区间，每块一个 DirectWrite 文本布局，纵向排开后按滚动位置裁剪绘制；内容或宽度不变时布局复用。
+* 截图时画面冻结在最新的源内容帧上（VFX 之前、源分辨率、SDR），所以存下来的就是选区里的原始采集内容，不含控件。采集、节奏和声音在冻结期间照常运行。面板里的预设按钮不进入选区：冻结、取全画面、解冻在同一帧内完成。
 * 选区从窗口坐标换算到图像坐标，裁剪后在后台线程回读并写成 PNG：`screenshots\<年-月-日>\<时分秒-毫秒>.png`。
+* 编译期开关：`CAMERAVFX_OVERLAY=OFF` 时 gui 模块不参与构建，core 里的叠加层纹理、选区高亮、鼠标事件队列、`Freeze` / `SaveFrozen` 和着色器里的混合分支都不编译；`CAMERAVFX_AGENT=OFF` 只去掉 agent 模块和 app 里对应的接线；`CAMERAVFX_VFX=OFF` 时 vfx 模块只剩档位名称表，`VfxStage` 换成一个什么都不做的替身，Pipeline 不带处理插槽运行。预设 `game`（无叠加层）和 `office`（无 VFX）就是这三个开关的两种组合。
 
 ### Claude Code 子进程
 

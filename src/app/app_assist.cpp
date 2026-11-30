@@ -5,7 +5,9 @@ namespace cameravfx {
 
 namespace {
 constexpr wchar_t kScreenshotFolder[] = L"screenshots";
-constexpr wchar_t kPromptsFile[] = L"CameraVFX.prompts.txt";
+#if CAMERAVFX_AGENT
+constexpr wchar_t kPromptsFolder[] = L"prompts";
+#endif
 
 std::filesystem::path NewScreenshotPath(const std::filesystem::path& root) {
     SYSTEMTIME t{};
@@ -20,11 +22,14 @@ void App::StartGui() {
     screenshotDir_ = options_.screenshotDir.empty() ? std::filesystem::path(ExeDir()) / kScreenshotFolder
                                                      : std::filesystem::path(Utf8ToWide(options_.screenshotDir.c_str()));
     std::vector<std::string> labels;
+#if CAMERAVFX_AGENT
     if (options_.agent) {
-        presets_ = LoadPresets(options_.prompts.empty() ? ExeDir() + L"\\" + kPromptsFile : Utf8ToWide(options_.prompts.c_str()));
+        presets_ = LoadPresets(options_.prompts.empty() ? std::filesystem::path(ExeDir()) / kPromptsFolder
+                                                        : std::filesystem::path(Utf8ToWide(options_.prompts.c_str())));
         for (const Preset& p : presets_) labels.push_back(p.label);
     }
-    LOGI("screenshots: %s (c on the picture); %zu preset prompt(s) for Claude Code", WideToUtf8(screenshotDir_.c_str()).c_str(), presets_.size());
+#endif
+    LOGI("screenshots: %s; %zu preset prompt(s) for Claude Code", WideToUtf8(screenshotDir_.c_str()).c_str(), labels.size());
     gui_.Start(std::move(labels));
     guiOn_ = true;
 }
@@ -48,7 +53,9 @@ void App::UpdateGui(int64_t now) {
     gui_.Tick(now);
     for (UiAction action; gui_.PopAction(action);) HandleUiAction(action, now);
     HandleSavedShots(now);
+#if CAMERAVFX_AGENT
     HandleAgentEvents();
+#endif
     pipeline_.SetSpotlight(gui_.Spotlight());
     pipeline_.SetCursorVisible(gui_.WantsCursor());
     for (OverlayFrame frame; gui_.TakeFrame(frame);) {
@@ -69,13 +76,23 @@ void App::HandleUiAction(const UiAction& action, int64_t now) {
         TakeScreenshot(action.rect, action.preset, now);
         pipeline_.Unfreeze();
         break;
+    case UiAction::Kind::QuickAsk:
+        if (pipeline_.Freeze()) {
+            TakeScreenshot({0, 0, (LONG)pipeline_.Display().Width(), (LONG)pipeline_.Display().Height()}, action.preset, now);
+            pipeline_.Unfreeze();
+        } else {
+            gui_.Toast("还没有画面可以截图", now);
+        }
+        break;
     case UiAction::Kind::NewChat:
+#if CAMERAVFX_AGENT
         if (agent_) agent_->Reset();
         waitingAnswers_.clear();
         answering_ = false;
         gui_.ClearAnswers();
         gui_.Toast("已开始新对话", now);
         LOGI("agent: new conversation");
+#endif
         break;
     }
 }
@@ -106,12 +123,16 @@ void App::HandleSavedShots(int64_t now) {
             gui_.Toast("截图保存失败：" + path, now);
             continue;
         }
+        shotsSaved_++;
         LOGI("screenshot: %s", path.c_str());
         gui_.Toast("已保存 " + path, now);
+#if CAMERAVFX_AGENT
         if (shot.preset >= 0 && (size_t)shot.preset < presets_.size()) AskClaude(shot.preset, shot.path);
+#endif
     }
 }
 
+#if CAMERAVFX_AGENT
 void App::AskClaude(int preset, const std::filesystem::path& image) {
     if (!agent_) agent_ = std::make_unique<ClaudeSession>(AgentOptions{Utf8ToWide(options_.agentCommand.c_str()), screenshotDir_});
     const Preset& p = presets_[preset];
@@ -163,5 +184,6 @@ void App::HandleAgentEvents() {
         }
     }
 }
+#endif
 
 }

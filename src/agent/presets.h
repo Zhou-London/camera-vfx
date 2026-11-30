@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -9,6 +10,8 @@ struct Preset {
     std::string prompt;
 };
 
-std::vector<Preset> LoadPresets(const std::wstring& path);
+// One preset per .md or .txt file in the folder: the whole file is the prompt, the file name without its
+// leading number is the label and that number sets the order. Files starting with '_' are left out.
+std::vector<Preset> LoadPresets(const std::filesystem::path& folder);
 
 }

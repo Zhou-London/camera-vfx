@@ -1,56 +1,88 @@
 #include "presets.h"
 #include "util/common.h"
+#include <cwctype>
 
 namespace cameravfx {
 
 namespace {
 constexpr size_t kMaxPresets = 9;
-constexpr char kCommentMark = '#';
+constexpr wchar_t kDisabledMark = L'_';
+constexpr std::wstring_view kNumberSeparators = L" \t.-_、．）)";
+constexpr std::string_view kBom = "\xEF\xBB\xBF";
+constexpr size_t kMaxNumberDigits = 6;
 
-std::string_view Trimmed(std::string_view s) {
-    const size_t first = s.find_first_not_of(" \t\r\n");
-    if (first == std::string_view::npos) return {};
-    return s.substr(first, s.find_last_not_of(" \t\r\n") - first + 1);
+struct PresetFile {
+    std::filesystem::path path;
+    std::wstring label;
+    bool numbered = false;
+    unsigned long number = 0;
+};
+
+bool Before(const PresetFile& a, const PresetFile& b) {
+    if (a.numbered != b.numbered) return a.numbered;
+    if (a.number != b.number) return a.number < b.number;
+    return a.path.filename().native() < b.path.filename().native();
 }
 
-std::vector<Preset> ParsePresets(std::string_view text) {
-    std::vector<Preset> presets;
-    while (!text.empty()) {
-        const size_t eol = text.find('\n');
-        const std::string_view raw = text.substr(0, eol);
-        text.remove_prefix(eol == std::string_view::npos ? text.size() : eol + 1);
-        const std::string_view line = Trimmed(raw);
-        if (!line.empty() && line.front() == kCommentMark) continue;
-        if (line.size() > 2 && line.front() == '[' && line.back() == ']') {
-            presets.push_back({std::string(Trimmed(line.substr(1, line.size() - 2))), {}});
-            continue;
-        }
-        if (presets.empty()) continue;
-        std::string& prompt = presets.back().prompt;
-        if (!prompt.empty()) prompt += '\n';
-        prompt += line;
-    }
-    for (Preset& p : presets) p.prompt = std::string(Trimmed(p.prompt));
-    std::erase_if(presets, [](const Preset& p) { return p.label.empty() || p.prompt.empty(); });
-    if (presets.size() > kMaxPresets) presets.resize(kMaxPresets);
-    return presets;
-}
+PresetFile Describe(const std::filesystem::path& path) {
+    PresetFile f{path, path.stem().native()};
+    size_t digits = 0;
+    while (digits < f.label.size() && digits < kMaxNumberDigits && std::iswdigit(f.label[digits])) digits++;
+    if (!digits) return f;
+    f.numbered = true;
+    f.number = std::wcstoul(f.label.substr(0, digits).c_str(), nullptr, 10);
+    const size_t name = f.label.find_first_not_of(kNumberSeparators, digits);
+    if (name != std::wstring::npos) f.label.erase(0, name);
+    return f;
 }
 
-std::vector<Preset> LoadPresets(const std::wstring& path) {
+std::string ReadPrompt(const std::filesystem::path& path) {
     std::string text;
     if (FILE* f = _wfopen(path.c_str(), L"rb")) {
         char buffer[4096];
         for (size_t n; (n = fread(buffer, 1, sizeof(buffer), f)) > 0;) text.append(buffer, n);
         fclose(f);
-    } else {
-        LOGW("prompts: cannot read %s; using the built-in prompt", WideToUtf8(path.c_str()).c_str());
     }
-    constexpr std::string_view kBom = "\xEF\xBB\xBF";
     std::string_view body = text;
     if (body.starts_with(kBom)) body.remove_prefix(kBom.size());
-    std::vector<Preset> presets = ParsePresets(body);
-    if (presets.empty()) presets.push_back({"讲解画面", "这是我正在看的画面的截图。用简洁的中文说明画面里正在发生什么、有哪些关键信息。用纯文本回答，不要用 Markdown。"});
+    const size_t first = body.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos) return {};
+    std::string prompt(body.substr(first, body.find_last_not_of(" \t\r\n") - first + 1));
+    std::erase(prompt, '\r');
+    return prompt;
+}
+
+bool IsPresetFile(const std::filesystem::directory_entry& entry) {
+    std::error_code ec;
+    if (!entry.is_regular_file(ec)) return false;
+    const std::wstring name = entry.path().filename().native();
+    std::wstring extension = entry.path().extension().native();
+    for (wchar_t& c : extension) c = (wchar_t)std::towlower(c);
+    return !name.empty() && name.front() != kDisabledMark && (extension == L".md" || extension == L".txt");
+}
+}
+
+std::vector<Preset> LoadPresets(const std::filesystem::path& folder) {
+    std::vector<PresetFile> files;
+    std::error_code ec;
+    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(folder, ec))
+        if (IsPresetFile(entry)) files.push_back(Describe(entry.path()));
+    std::sort(files.begin(), files.end(), Before);
+
+    std::vector<Preset> presets;
+    for (const PresetFile& f : files) {
+        if (presets.size() == kMaxPresets) {
+            LOGW("prompts: only the first %zu presets are used; %s and later files are ignored", kMaxPresets, WideToUtf8(f.path.filename().c_str()).c_str());
+            break;
+        }
+        std::string prompt = ReadPrompt(f.path);
+        if (prompt.empty()) LOGW("prompts: %s is empty or cannot be read", WideToUtf8(f.path.filename().c_str()).c_str());
+        else presets.push_back({WideToUtf8(f.label.c_str()), std::move(prompt)});
+    }
+    if (presets.empty()) {
+        LOGW("prompts: no .md or .txt file in %s; using the built-in prompt", WideToUtf8(folder.c_str()).c_str());
+        presets.push_back({"讲解画面", "这是我正在看的画面的截图。用简洁的中文说明画面里正在发生什么、有哪些关键信息。分点回答，控制在 150 字以内。"});
+    }
     return presets;
 }
 

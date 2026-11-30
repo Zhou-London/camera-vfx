@@ -236,6 +236,15 @@ void App::PublishStatus(int64_t now) {
     s.audioIn = audioStats_.captureName;
     s.audioOut = audioStats_.renderName;
     s.stages = stages_;
+#if CAMERAVFX_OVERLAY
+    if (guiOn_) {
+        s.screenshotDir = WideToUtf8(screenshotDir_.c_str());
+        s.screenshots = shotsSaved_;
+    }
+#endif
+#if CAMERAVFX_AGENT
+    if (guiOn_ && !presets_.empty()) s.assistant = !agent_ ? "未启动" : answering_ ? "回答中…" : "空闲";
+#endif
     if (now < noticeUntil_) s.notice = notice_;
     if (loading) {
         s.loading = loading->label;
@@ -247,15 +256,25 @@ void App::PublishStatus(int64_t now) {
 
 void App::StartDashboard() {
     const bool interactive = ConsoleIsInteractive();
+#if CAMERAVFX_TUI
     tui_ = options_.ui != UiMode::Plain && interactive;
     if (options_.ui == UiMode::Tui && !interactive) LOGW("terminal dashboard unavailable: not an interactive console; plain output");
-    if (tui_) dash_.Start(&telemetry_);
+    if (!tui_) return;
+    const bool latency = options_.dashboard == DashboardChoice::Auto ? CAMERAVFX_VFX != 0 : options_.dashboard == DashboardChoice::Latency;
+    frameSamples_ = latency;
+    dash_.Start(&telemetry_, latency ? DashboardLayout::Latency : DashboardLayout::Status);
+#else
+    if (options_.ui == UiMode::Tui) LOGW("this build has no terminal dashboard; plain output");
+#endif
 }
 
 void App::StopDashboard() {
     if (!tui_) return;
+#if CAMERAVFX_TUI
     dash_.Stop();
+#endif
     tui_ = false;
+    frameSamples_ = false;
 }
 
 }

@@ -1,5 +1,6 @@
 #pragma once
-#include "util/common.h"
+#include "settings.h"
+#include "status.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -9,8 +10,6 @@
 
 namespace cameravfx {
 
-constexpr float kUnknownMs = -1;
-
 struct FrameSample {
     int64_t qpc = 0;
     float latencyMs = kUnknownMs;
@@ -19,83 +18,6 @@ struct FrameSample {
     float gpuMs = 0;
     uint8_t flags = 0;
     static constexpr uint8_t kLate = 1, kHold = 2;
-};
-
-struct StageTimes {
-    double captureMs = kUnknownMs, uploadMs = kUnknownMs, fgMs = kUnknownMs, srMs = kUnknownMs, hdrMs = kUnknownMs;
-};
-
-enum class FgLimit : uint8_t { None, Off, Threshold, Refresh, Gpu };
-
-struct AppStatus {
-    uint64_t statsEpoch = 0;
-    double uptimeSec = 0;
-    bool warmupDone = false;
-    std::string configPath;
-    std::string captureName;
-    std::string captureFormat;
-    FrameSize sourceSize, outputSize, displaySize;
-    double displayHz = 0;
-    bool vrrActive = false;
-    std::string mode;
-    bool probing = false;
-    bool fg = false, sr = false, hdr = false;
-    std::string fgQuality, srQuality;
-    bool fgOn = true, srOn = true;
-    bool fgActive = false;
-    bool timecode = false;
-    bool detectRepeats = false;
-    int fgMultiplier = 1;
-    int fgMultiplierRequested = 2;
-    double fgThresholdFps = 0;
-    FgLimit fgMultiplierLimit = FgLimit::None;
-    double signalHz = 0, contentFps = 0, outFps = 0;
-    bool contentStatic = false;
-    double leadMs = 0, gpuBudgetMs = 0;
-    uint64_t late = 0, drops = 0, missed = 0;
-    bool audioEnabled = false, audioRunning = false, audioMuted = false;
-    float audioVolume = 1;
-    double audioLatencyMs = 0, audioSyncMs = 0;
-    uint64_t audioUnderruns = 0;
-    std::string audioIn, audioOut;
-    StageTimes stages;
-    std::string notice;
-    std::string loading;
-    bool fgLoading = false, srLoading = false;
-};
-
-enum class SettingId : uint16_t {
-    CapFormat, CapMode, Matrix, Range,
-    Fg, FgQuality, FgMultiplier, FgThreshold,
-    Sr, SrQuality,
-    Mute, AudioVolume,
-    Timecode, PrintStats, ResetStats, Save,
-    Count
-};
-inline const char* SettingName(SettingId id) {
-    static const char* const kNames[] = {"format", "capture", "matrix", "range", "fg", "fg-quality", "fg-multiplier", "fg-threshold",
-                                         "sr", "sr-quality", "mute", "audio-volume", "timecode", "print-stats", "reset-stats", "save"};
-    static_assert(std::size(kNames) == (size_t)SettingId::Count);
-    return kNames[(size_t)id];
-}
-
-struct SettingItem {
-    enum class Kind : uint8_t { Toggle, Choice, Action };
-    SettingId id = SettingId::Count;
-    Kind kind = Kind::Choice;
-    std::string group, label;
-    std::vector<std::string> choices;
-    std::vector<std::string> choiceNotes;
-    int value = 0;
-    bool pausesPlayback = false;
-    bool saved = false;
-    bool enabled = true;
-    std::string note;
-};
-
-struct SettingCmd {
-    SettingId id = SettingId::Count;
-    int value = 0;
 };
 
 template <typename T, size_t N>
