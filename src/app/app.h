@@ -1,10 +1,16 @@
 #pragma once
 #include "config.h"
+#include "agent/claude_session.h"
+#include "agent/presets.h"
 #include "audio/audio_monitor.h"
+#include "gui/overlay_ui.h"
 #include "pipeline/pipeline.h"
 #include "ui/dashboard.h"
 #include "ui/telemetry.h"
 #include "vfx/vfx_stage.h"
+#include <deque>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +35,15 @@ private:
         std::vector<double> fgThresholds;
         SettingItem& Add(SettingId id, SettingItem::Kind kind, const char* group, const char* label);
     };
+    struct SavedShot {
+        std::filesystem::path path;
+        int preset = UiAction::kSaveOnly;
+        bool saved = false;
+    };
+    struct SavedShots {
+        std::mutex m;
+        std::deque<SavedShot> shots;
+    };
     struct MeasuredLatency {
         std::string metric;
         Percentiles arrival;
@@ -48,7 +63,17 @@ private:
     void RestartCapture(const CaptureMode& mode);
     void StartAudio();
 
+    void StartGui();
+    void UpdateGui(int64_t now);
+    void HandleUiAction(const UiAction& action, int64_t now);
+    void TakeScreenshot(const RECT& windowRect, int preset, int64_t now);
+    void HandleSavedShots(int64_t now);
+    void AskClaude(int preset, const std::filesystem::path& image);
+    void BeginNextAnswer();
+    void HandleAgentEvents();
+
     void HandleKeys();
+    void PressWindowKey(int key);
     void PressKey(int key);
     void RunKeyScript();
     void PublishSettings();
@@ -86,6 +111,16 @@ private:
     Pipeline pipeline_;
     AudioMonitor audio_;
     Dashboard dash_;
+    OverlayUi gui_;
+    std::unique_ptr<ClaudeSession> agent_;
+
+    bool guiOn_ = false;
+    std::vector<Preset> presets_;
+    std::filesystem::path screenshotDir_;
+    std::shared_ptr<SavedShots> savedShots_ = std::make_shared<SavedShots>();
+    std::deque<std::string> waitingAnswers_;
+    bool answering_ = false;
+    bool answerHasText_ = false;
 
     bool fgLoading_ = false, srLoading_ = false;
     bool tui_ = false;

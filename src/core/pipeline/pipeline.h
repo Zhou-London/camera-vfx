@@ -14,6 +14,7 @@
 #include "../present/presenter.h"
 #include "../util/stats.h"
 #include <atomic>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -92,6 +93,8 @@ public:
     void Finish() { monitor_.FinalizeAll(); }
 
     int PopKey() { return presenter_.PopKey(); }
+    bool PopMouse(MouseEvent& e) { return presenter_.PopMouse(e); }
+    void SetCursorVisible(bool visible) { presenter_.SetCursorVisible(visible); }
     void SetTitle(const char* title) { presenter_.SetTitle(title); }
     bool RestartCapture(const CaptureMode& mode, std::string loadingLabel);
     void SetColor(const ColorOptions& color);
@@ -100,6 +103,14 @@ public:
     void OnStageInterpolationChanged();
     void ResetStats();
     void InvalidateStats() { statsEpoch_++; }
+
+    void SetOverlay(FrameSize size, const RECT& dirty, const uint8_t* premultipliedBgra);
+    void HideOverlay() { overlayVisible_ = false; }
+    void SetSpotlight(const std::optional<RECT>& windowRect) { spotlight_ = windowRect; }
+    bool Freeze();
+    void Unfreeze() { frozen_ = false; }
+    bool Frozen() const { return frozen_; }
+    bool SaveFrozen(const RECT& windowRect, const std::filesystem::path& path, std::function<void(bool saved)> done);
 
     void BeginPause(std::string label);
     bool WhileLoading(const std::function<bool()>& work, LoadingIngest ingest);
@@ -164,6 +175,7 @@ private:
     void HoldPresent(const OutputSlot& slot);
     void AfterPresents(int64_t now);
     std::unique_ptr<MfCapture> ReopenCapture(const CaptureMode& mode);
+    void AddOverlay(BlitParams& bp) const;
 
     PipelineOptions opt_;
     FrameStage* stage_;
@@ -197,6 +209,12 @@ private:
     Device::Tex pauseTex_;
     bool pauseValid_ = false;
     std::optional<Loading> loading_;
+
+    Device::Tex overlayTex_;
+    bool overlayVisible_ = false;
+    std::optional<RECT> spotlight_;
+    Device::Tex frozenTex_;
+    bool frozen_ = false;
 
     uint64_t statsEpoch_ = 0;
     int64_t startQpc_ = 0;

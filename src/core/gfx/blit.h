@@ -17,7 +17,15 @@ struct BlitParams {
     float loadingDim = 0;
     std::optional<float> loadingProgress;
     float loadingTime = 0.f;
+    ID3D11ShaderResourceView* overlay = nullptr;
+    std::optional<RECT> spotlight;
 };
+
+struct FitRect {
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
+FitRect FitInto(FrameSize src, FrameSize dst);
 
 class Blitter {
 public:

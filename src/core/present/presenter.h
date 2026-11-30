@@ -1,6 +1,7 @@
 #pragma once
 #include "../gfx/device.h"
 #include "../gfx/encoding.h"
+#include <deque>
 #include <utility>
 
 namespace cameravfx {
@@ -9,6 +10,14 @@ struct PresenterOptions {
     bool windowed = false;
     int monitorIndex = 0;
     bool hdr = false;
+};
+
+struct MouseEvent {
+    enum class Kind : uint8_t { Move, Down, Up, Wheel };
+    Kind kind = Kind::Move;
+    int x = 0, y = 0;
+    bool right = false;
+    int wheel = 0;
 };
 
 class Presenter {
@@ -30,9 +39,12 @@ public:
     UINT LastPresentCount() const;
     void SetTitle(const char* title);
     int PopKey() { return std::exchange(key_, 0); }
+    bool PopMouse(MouseEvent& e);
+    void SetCursorVisible(bool visible);
 
 private:
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+    void PushMouse(MouseEvent::Kind kind, LPARAM clientPos, bool right, int wheel);
     bool PickOutput(int monitorIndex, bool wantHdr, RECT& desktop);
     bool OpenWindow(HINSTANCE inst, bool windowed, const RECT& desktop);
     void CreateSwapChain();
@@ -48,6 +60,8 @@ private:
     bool hdr_ = false, tearing_ = false, quit_ = false, resized_ = false;
     double refreshHz_ = 60.0;
     int key_ = 0;
+    std::deque<MouseEvent> mouse_;
+    bool cursorVisible_ = false;
 };
 
 }

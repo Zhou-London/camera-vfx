@@ -37,16 +37,31 @@ src/core/   采集核心链路：采集 → 节奏 → 呈现，外加声音（c
             pipeline/frame_stage.h  FrameStage：节奏与 Blit 之间唯一的处理插槽
 src/vfx/    VFX 功能：Maxine 补帧 / 超分 / TrueHDR（cameravfx_vfx），VfxStage 实现 FrameStage
 src/ui/     TUI：终端表盘（cameravfx_ui），只认 Telemetry 里的数据模型
-src/app/    组装：选项、设置菜单、状态与报告（cameravfx_app），把 core、vfx、ui 接起来
+src/gui/    画面上的控件（cameravfx_gui）：工具条、截图选区菜单、Claude 回答面板，产出叠加层图像
+src/agent/  Claude Code 子进程（cameravfx_agent）：stream-json 收发、预设 Prompt、截图编码
+src/app/    组装：选项、设置菜单、状态与报告（cameravfx_app），把以上各模块接起来
 ```
 
-依赖只有一个方向：`util ← core ← vfx`，`util ← ui`，`app` 在最上面。
+依赖只有一个方向：`util ← core ← vfx`，`util ← ui`，`util ← gui`，`util ← agent`，`app` 在最上面。
 
 * core 不认识 NVIDIA SDK 和 FTXUI，include 路径里只有 `src/core`。不给 FrameStage 时就是纯采集 → 显示：`tests/pipeline_demo.cpp` 只链接 core。
 * Pipeline 向外通知走 `PipelineListener`（暂停 / 恢复、加载画面的每一帧、每个上屏帧、倍数被 GPU 压低、被 DWM 合成），状态通过只读访问器取。它不产生界面文字。
 * VfxStage 管模型加载与档位、补帧 / 超分开关、输出尺寸。换档由 app 发起，用 Pipeline 的暂停原语（`BeginPause` / `WhileLoading` / `EndPause`）盖住加载过程。
 * ui 只依赖 util：Dashboard 读 `AppStatus` / `SettingItem` / `FrameSample`，写按键和 `SettingCmd`。`tests/tui_demo.cpp` 只链接 ui。
-* app 是唯一同时认识三者的地方：把 `Options` 拆成 `PipelineOptions` 和 `VfxOptions`，填 `AppStatus`，生成并执行设置菜单。
+* gui 和 agent 也只依赖 util，互相不认识，也不认识 Pipeline。core 为它们各留了一个通用出口：窗口的鼠标 / 按键事件，和一张按脏矩形更新、在 Blit 里合成的叠加层纹理（外加一个选区高亮矩形）；截图走 `Freeze` / `SaveFrozen`。
+* app 是唯一同时认识所有模块的地方：把 `Options` 拆成 `PipelineOptions` 和 `VfxOptions`，填 `AppStatus`，生成并执行设置菜单，把窗口输入转给 gui、把截图交给 agent、把回答送回 gui。
+
+### 画面上的控件与截图
+
+* 控件在自己的线程上用 Direct2D 软件渲染到一张与窗口等大的预乘 BGRA 位图，只把变化的矩形交出来；渲染线程每帧最多做一次 `UpdateSubresource`，然后在 Blit 着色器里和画面混合（HDR 输出时在线性光下混合）。拖动选区时的变暗和边框由着色器按一个矩形参数画，不需要上传。
+* 按 c 进入截图：画面冻结在最新的源内容帧上（VFX 之前、源分辨率、SDR），所以存下来的就是选区里的原始采集内容，不含控件。采集、节奏和声音在冻结期间照常运行。
+* 选区从窗口坐标换算到图像坐标，裁剪后在后台线程回读并写成 PNG：`screenshots\<年-月-日>\<时分秒-毫秒>.png`。
+
+### Claude Code 子进程
+
+* 命令行由 `agent-command` 给出，默认 `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto`，工作目录是截图根目录。第一次发送预设时才启动，之后一直复用同一会话，直到"新对话"或退出；放进 Job 对象，随本程序一起结束。
+* 写入 stdin 的每一行是一条用户消息：`{"type":"user","message":{"role":"user","content":[图片块, 文本块]},"parent_tool_use_id":null}`。图片是截图缩到长边 1568 以内的 JPEG（base64），文本是预设 Prompt 加截图文件路径。
+* stdout 每行一个 JSON：`system/init`（会话与模型）、`assistant`（`text` 块进面板，`tool_use` / `thinking` 只更新状态行）、`result`（一轮结束，带耗时与费用；`subtype` 不是 `success` 时显示错误）。上一轮的 `result` 到达后才发下一条。
 
 ## 2. 出帧节奏
 

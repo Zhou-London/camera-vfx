@@ -12,9 +12,12 @@ cbuffer Constants : register(b0) {
     uint inPq; uint outPq; float whiteNits; uint timecode;
     uint tcValue; uint marker; uint markerOn; uint loading;
     float2 dstSize; float loadDim; float loadProgress;
-    float loadTime; uint tcBlocks; float tcBandFrac; float pad;
+    float loadTime; uint tcBlocks; float tcBandFrac; uint overlayOn;
+    float4 spotRect;
+    uint spotOn; float spotDim; float2 pad;
 };
 Texture2D<float4> Src : register(t0);
+Texture2D<float4> Overlay : register(t1);
 SamplerState LinearClamp : register(s0);
 
 static const float kMarkerSizeFrac = 0.08;
@@ -93,8 +96,7 @@ float TimecodeLevel(float x) {
     return (tcValue >> (tcBlocks - 2 - block)) & 1;
 }
 
-float4 main(float4 pos : SV_Position) : SV_Target {
-    float2 p = pos.xy;
+float4 Picture(float2 p) {
     if (loading != 0) return Loading(p);
     if (timecode != 0 && p.y < dstSize.y * tcBandFrac) return OutSdr(TimecodeLevel(p.x).xxx);
     if (marker != 0 && p.x < dstSize.y * kMarkerSizeFrac && p.y > dstSize.y * (1 - kMarkerSizeFrac)) return OutSdr(markerOn ? 1.0.xxx : 0.0.xxx);
@@ -105,9 +107,34 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     if (outPq) return OutSdr(c);
     return float4(PqToSdr(c), 1);
 }
+
+static const float kSpotBorderPixels = 1.5;
+
+float3 ToBlendSpace(float3 encoded) { return outPq ? PqDecode(encoded) : encoded; }
+float3 FromBlendSpace(float3 c) { return outPq ? PqEncode(c) : c; }
+float3 SdrToBlendSpace(float3 c) { return outPq ? mul(Rec709To2020, Gamma22ToLinear(c) * whiteNits) : c; }
+
+float4 main(float4 pos : SV_Position) : SV_Target {
+    float2 p = pos.xy;
+    float4 picture = Picture(p);
+    if (spotOn == 0 && overlayOn == 0) return picture;
+    float3 c = ToBlendSpace(picture.rgb);
+    if (spotOn != 0) {
+        float2 outside = max(spotRect.xy - p, p - spotRect.zw);
+        float distance = max(outside.x, outside.y);
+        if (distance > kSpotBorderPixels) c *= outPq ? pow(spotDim, kSdrDisplayGamma) : spotDim;
+        else if (distance > 0) c = SdrToBlendSpace(1.0.xxx);
+    }
+    if (overlayOn != 0) {
+        float4 o = Overlay.Load(int3(p, 0));
+        if (o.a > 0) c = c * (1 - o.a) + SdrToBlendSpace(o.rgb / o.a) * o.a;
+    }
+    return float4(FromBlendSpace(c), 1);
+}
 )";
 
 constexpr float kIndeterminateProgress = -1.f;
+constexpr float kSpotlightDim = 0.45f;
 
 struct BlitConstants {
     float dstRect[4];
@@ -118,9 +145,20 @@ struct BlitConstants {
     float dstSize[2], loadingDim, loadingProgress;
     float loadingTime;
     UINT timecodeBlocks;
-    float timecodeBandFrac, pad;
+    float timecodeBandFrac;
+    UINT overlayOn;
+    float spotRect[4];
+    UINT spotOn;
+    float spotDim, pad[2];
 };
 
+}
+
+FitRect FitInto(FrameSize src, FrameSize dst) {
+    const FrameSize fit = FitAspect(src, dst);
+    const float w = (float)fit.width, h = (float)fit.height;
+    const float x0 = std::floor(((float)dst.width - w) * 0.5f), y0 = std::floor(((float)dst.height - h) * 0.5f);
+    return {x0, y0, x0 + w, y0 + h};
 }
 
 void Blitter::Init(Device& dev) {
@@ -131,14 +169,15 @@ void Blitter::Init(Device& dev) {
 
 void Blitter::Draw(ID3D11ShaderResourceView* src, UINT srcW, UINT srcH, ID3D11RenderTargetView* dst, UINT dstW, UINT dstH,
                    const BlitParams& p) {
-    const FrameSize fit = FitAspect({srcW, srcH}, {dstW, dstH});
-    const float w = (float)fit.width, h = (float)fit.height;
-    const float x0 = std::floor(((float)dstW - w) * 0.5f), y0 = std::floor(((float)dstH - h) * 0.5f);
-    const BlitConstants c{{x0, y0, x0 + w, y0 + h}, p.inEnc == Encoding::Pq, p.outEnc == Encoding::Pq, p.sdrWhiteNits, p.timecode,
+    const FitRect fit = FitInto({srcW, srcH}, {dstW, dstH});
+    const RECT spot = p.spotlight.value_or(RECT{});
+    const BlitConstants c{{fit.x0, fit.y0, fit.x1, fit.y1}, p.inEnc == Encoding::Pq, p.outEnc == Encoding::Pq, p.sdrWhiteNits, p.timecode,
                           p.timecodeValue, p.marker, p.markerOn, p.loading, {(float)dstW, (float)dstH}, p.loadingDim, p.loadingProgress.value_or(kIndeterminateProgress),
-                          p.loadingTime, (UINT)kTimecodeBlocks, kTimecodeBandFrac, 0};
+                          p.loadingTime, (UINT)kTimecodeBlocks, kTimecodeBandFrac, p.overlay != nullptr,
+                          {(float)spot.left, (float)spot.top, (float)spot.right, (float)spot.bottom}, p.spotlight.has_value(), kSpotlightDim, {0, 0}};
     dev_->UpdateCB(constants_.Get(), &c, sizeof(c));
-    dev_->DrawFullscreen(ps_.Get(), constants_.Get(), {&src, 1}, dst, dstW, dstH);
+    ID3D11ShaderResourceView* const inputs[] = {src, p.overlay};
+    dev_->DrawFullscreen(ps_.Get(), constants_.Get(), inputs, dst, dstW, dstH);
 }
 
 }

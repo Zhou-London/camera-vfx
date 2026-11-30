@@ -300,6 +300,12 @@ bool IsSettingName(std::string_view name) {
     return false;
 }
 
+struct KeyName {
+    const char* name;
+    int key;
+};
+constexpr KeyName kKeyNames[] = {{"esc", VK_ESCAPE}, {"m", 'M'}, {"c", 'C'}, {"tab", VK_TAB}, {"enter", VK_RETURN}};
+
 std::optional<KeyScriptStep> ParseKeyScriptStep(std::string_view item) {
     const size_t colon = item.find(':');
     if (colon == std::string_view::npos) return std::nullopt;
@@ -308,12 +314,13 @@ std::optional<KeyScriptStep> ParseKeyScriptStep(std::string_view item) {
     if (!atSec) return std::nullopt;
     KeyScriptStep step;
     step.atSec = *atSec;
-    if (action == "esc") {
-        step.key = VK_ESCAPE;
-        return step;
-    }
-    if (action == "m") {
-        step.key = 'M';
+    for (const KeyName& k : kKeyNames)
+        if (action == k.name) {
+            step.key = k.key;
+            return step;
+        }
+    if (action.size() == 1 && action[0] >= '0' && action[0] <= '9') {
+        step.key = action[0];
         return step;
     }
     const size_t eq = action.find('=');
@@ -324,7 +331,10 @@ std::optional<KeyScriptStep> ParseKeyScriptStep(std::string_view item) {
 }
 
 std::string FormatKeyScriptStep(const KeyScriptStep& step) {
-    std::string action = step.key == VK_ESCAPE ? "esc" : step.key == 'M' ? "m" : step.setting;
+    std::string action = step.setting;
+    if (step.key >= '0' && step.key <= '9') action = std::string(1, (char)step.key);
+    for (const KeyName& k : kKeyNames)
+        if (step.key == k.key) action = k.name;
     if (!step.value.empty()) action += "=" + step.value;
     return Fmt(step.atSec) + ":" + action;
 }
@@ -369,6 +379,7 @@ constexpr const char* kFrameGeneration = "frame generation";
 constexpr const char* kSuperResolution = "super resolution / HDR";
 constexpr const char* kAudio = "audio";
 constexpr const char* kPacing = "pacing / display";
+constexpr const char* kAssist = "screenshots / Claude";
 constexpr const char* kLogging = "logging / measurement";
 
 const std::vector<OptionDef>& Table() {
@@ -448,6 +459,13 @@ const std::vector<OptionDef>& Table() {
         {"windowed", kNoneArg, kPacing, "window instead of borderless fullscreen (VRR usually needs fullscreen)", Switch(&Options::windowed)},
         {"monitor", "N", kPacing, "display output index", Integer(&Options::monitor, 0, 16)},
 
+        {"gui", kNoneArg, kAssist, "controls over the picture: toolbar, screenshot selection, the panel with Claude's answers", Switch(&Options::gui)},
+        {"screenshot-dir", "DIR", kAssist, "where screenshots go, one folder per day (empty: screenshots next to CameraVFX.exe)", Text(&Options::screenshotDir)},
+        {"agent", kNoneArg, kAssist, "offer the preset prompts that send a screenshot to Claude Code", Switch(&Options::agent)},
+        {"agent-command", "COMMAND", kAssist, "command line that starts Claude Code speaking stream-json on stdin / stdout; it runs in the screenshot folder",
+         Text(&Options::agentCommand)},
+        {"prompts", "FILE", kAssist, "preset prompts, one [label] section each (empty: CameraVFX.prompts.txt next to CameraVFX.exe)", Text(&Options::prompts)},
+
         {"ui", "auto|tui|plain", kLogging, "terminal dashboard or plain log lines (auto: the dashboard on an interactive console)",
          Choice(&Options::ui, std::vector<std::pair<const char*, UiMode>>{{"auto", UiMode::Auto}, {"tui", UiMode::Tui}, {"plain", UiMode::Plain}})},
         {"log-level", "debug|info|warn|error", kLogging, "console and file log level",
@@ -459,7 +477,7 @@ const std::vector<OptionDef>& Table() {
         {"warmup", "SEC", kLogging, "reset the statistics once after SEC seconds", Number(&Options::warmupSec, 0, 3600)},
         {"duration", "SEC", kLogging, "run for SEC seconds, then exit (0: until esc)", Number(&Options::durationSec, 0, kMaxSeconds)},
         {"key-script", "SEC:STEP,...", kLogging,
-         "SEC seconds after the start press a key (esc, m), run an action (print-stats, reset-stats, save) or set a popup setting, "
+         "SEC seconds after the start press a key (esc, m, c, tab, enter, 0-9), run an action (print-stats, reset-stats, save) or set a popup setting, "
          "e.g. 10:fg-quality=medium,20:format=nv12,30:esc",
          KeyScriptCodec()},
         {"csv", "FILE", kLogging, "per-output-frame timing log", Text(&Options::csv)},
@@ -632,7 +650,7 @@ std::string HelpText(const OptionDef& d, const Options& defaults) {
 }
 
 void PrintUsage() {
-    constexpr std::pair<const char*, const char*> kKeys[] = {{"s", "settings (terminal dashboard)"}, {"m", "mute"}, {"esc", "quit"}};
+    constexpr std::pair<const char*, const char*> kKeys[] = {{"s", "settings (terminal dashboard)"}, {"m", "mute"}, {"c", "screenshot"}, {"tab", "Claude panel"}, {"esc", "quit"}};
     const Options defaults;
     std::string out;
     out += style::Bold(style::Accent("CameraVFX")) + " - capture -> frame generation -> super resolution -> HDR -> low-latency display\n\n";

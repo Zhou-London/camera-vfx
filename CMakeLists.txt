@@ -28,6 +28,8 @@ set(cameravfxDefinitions _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE NOMINMAX WIN32
 #   core  capture -> pacing -> present pipeline (src/core); no NVIDIA SDK, no terminal UI
 #   vfx   Maxine frame generation / super resolution / TrueHDR, plugged into core as a FrameStage
 #   ui    terminal dashboard over the telemetry model; knows neither core's pipeline nor vfx
+#   gui   controls drawn over the picture (Direct2D in software); produces overlay frames, knows no pipeline
+#   agent Claude Code as a child process (stream-json), preset prompts; knows no pipeline and no UI
 #   app   options, settings and status: wires core + vfx + ui together
 add_library(cameravfx_util STATIC
   src/core/util/common.cpp
@@ -77,14 +79,30 @@ add_library(cameravfx_ui STATIC
 target_include_directories(cameravfx_ui PUBLIC src)
 target_link_libraries(cameravfx_ui PUBLIC cameravfx_util PRIVATE ftxui::component ftxui::dom ftxui::screen)
 
+add_library(cameravfx_gui STATIC
+  src/gui/overlay_ui.cpp
+)
+target_include_directories(cameravfx_gui PUBLIC src)
+target_link_libraries(cameravfx_gui PUBLIC cameravfx_util PRIVATE d2d1 dwrite windowscodecs ole32)
+
+add_library(cameravfx_agent STATIC
+  src/agent/claude_session.cpp
+  src/agent/image_payload.cpp
+  src/agent/json.cpp
+  src/agent/presets.cpp
+)
+target_include_directories(cameravfx_agent PUBLIC src)
+target_link_libraries(cameravfx_agent PUBLIC cameravfx_util PRIVATE windowscodecs ole32 oleaut32)
+
 add_library(cameravfx_app STATIC
   src/app/app.cpp
+  src/app/app_assist.cpp
   src/app/app_settings.cpp
   src/app/app_status.cpp
   src/app/config.cpp
   src/app/selftest.cpp
 )
-target_link_libraries(cameravfx_app PUBLIC cameravfx_core cameravfx_vfx cameravfx_ui)
+target_link_libraries(cameravfx_app PUBLIC cameravfx_core cameravfx_vfx cameravfx_ui cameravfx_gui cameravfx_agent)
 
 add_executable(CameraVFX src/app/main.cpp)
 target_link_libraries(CameraVFX PRIVATE cameravfx_app)
@@ -95,9 +113,11 @@ if(multiConfig)
   set(builtConfigs ${CMAKE_CONFIGURATION_TYPES})
 endif()
 foreach(config IN LISTS builtConfigs)
-  if(NOT EXISTS "${PROJECT_BINARY_DIR}/${config}/CameraVFX.ini")
-    file(COPY "${PROJECT_SOURCE_DIR}/CameraVFX.ini" DESTINATION "${PROJECT_BINARY_DIR}/${config}")
-  endif()
+  foreach(settingsFile CameraVFX.ini CameraVFX.prompts.txt)
+    if(NOT EXISTS "${PROJECT_BINARY_DIR}/${config}/${settingsFile}")
+      file(COPY "${PROJECT_SOURCE_DIR}/${settingsFile}" DESTINATION "${PROJECT_BINARY_DIR}/${config}")
+    endif()
+  endforeach()
 endforeach()
 
 file(GLOB_RECURSE vfxRuntimeFiles CONFIGURE_DEPENDS "${CAMERAVFX_VFX_RUNTIME_DIR}/*")
@@ -120,7 +140,7 @@ else()
 endif()
 
 install(TARGETS CameraVFX RUNTIME DESTINATION .)
-install(FILES CameraVFX.ini DESTINATION .)
+install(FILES CameraVFX.ini CameraVFX.prompts.txt DESTINATION .)
 install(DIRECTORY "${CAMERAVFX_VFX_RUNTIME_DIR}/" DESTINATION nvvfx_runtime)
 
 enable_testing()
@@ -138,6 +158,10 @@ foreach(tool audio_test pipeline_demo)
   add_executable(${tool} tests/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE cameravfx_core)
 endforeach()
+
+add_executable(agent_test tests/agent_test.cpp)
+target_link_libraries(agent_test PRIVATE cameravfx_agent)
+add_test(NAME agent_test COMMAND agent_test)
 
 add_executable(tui_demo tests/tui_demo.cpp)
 target_link_libraries(tui_demo PRIVATE cameravfx_ui)

@@ -1,5 +1,6 @@
 #include "pipeline.h"
 #include "../capture/timecode.h"
+#include "../gfx/png_dump.h"
 #include <cmath>
 #include <format>
 #include <thread>
@@ -27,6 +28,7 @@ constexpr double kMultiplierCheckMs = 2000;
 constexpr int kYuvRepeatThreshold = 6;
 constexpr int kRgbRepeatThreshold = 8;
 constexpr int64_t kMarkerToggleFrames = 30;
+constexpr LONG kMinSavedPixels = 2;
 
 PipelineListener g_noListener;
 }
@@ -362,10 +364,16 @@ void Pipeline::Render(const OutputSlot& slot) {
         }
         profiler_.Mark(ctx, "gpu.vfx");
     }
+    if (frozen_) {
+        image = &frozenTex_;
+        encoding = Encoding::SdrGamma;
+        generated = false;
+    }
     BlitParams bp;
     bp.inEnc = encoding;
     bp.outEnc = presenter_.OutputEncoding();
     bp.sdrWhiteNits = (float)opt_.sdrWhiteNits;
+    AddOverlay(bp);
     bp.timecode = opt_.timecode;
     bp.timecodeValue = TimecodeAt(slot.vblank);
     bp.marker = opt_.marker;
@@ -466,9 +474,53 @@ void Pipeline::ShowLoading(std::optional<float> progress) {
     bp.loadingDim = pauseValid_ ? kPauseDim : 0.f;
     bp.loadingProgress = progress;
     bp.loadingTime = loading_ ? (float)Qpc::ToSec(Qpc::Now() - loading_->since) : 0.f;
+    AddOverlay(bp);
     blit_.Draw(pauseTex_.srv.Get(), pauseTex_.w, pauseTex_.h, presenter_.BackbufferRtv(), presenter_.Width(), presenter_.Height(), bp);
     presenter_.Present(1);
     haveSlot_ = false;
+}
+
+void Pipeline::AddOverlay(BlitParams& bp) const {
+    const bool fits = overlayTex_.w == presenter_.Width() && overlayTex_.h == presenter_.Height();
+    if (overlayVisible_ && fits) bp.overlay = overlayTex_.srv.Get();
+    bp.spotlight = spotlight_;
+}
+
+void Pipeline::SetOverlay(FrameSize size, const RECT& dirty, const uint8_t* premultipliedBgra) {
+    if (overlayTex_.w != size.width || overlayTex_.h != size.height) {
+        const bool whole = dirty.left == 0 && dirty.top == 0 && dirty.right == (LONG)size.width && dirty.bottom == (LONG)size.height;
+        if (!whole) return;
+        overlayTex_ = dev_.CreateTex(size.width, size.height, DXGI_FORMAT_B8G8R8A8_UNORM, false, false);
+    }
+    const D3D11_BOX box{(UINT)dirty.left, (UINT)dirty.top, 0, (UINT)dirty.right, (UINT)dirty.bottom, 1};
+    dev_.Context()->UpdateSubresource(overlayTex_.tex.Get(), 0, &box, premultipliedBgra, (UINT)(dirty.right - dirty.left) * 4, 0);
+    overlayVisible_ = true;
+}
+
+bool Pipeline::Freeze() {
+    const SourceFrame* f = source_.Frame(pacer_.NewestUniqueIndex());
+    if (!f) return false;
+    if (frozenTex_.w != f->rgb.w || frozenTex_.h != f->rgb.h) frozenTex_ = dev_.CreateTex(f->rgb.w, f->rgb.h, DXGI_FORMAT_R8G8B8A8_UNORM, false, false);
+    dev_.Context()->CopyResource(frozenTex_.tex.Get(), f->rgb.tex.Get());
+    frozen_ = true;
+    return true;
+}
+
+bool Pipeline::SaveFrozen(const RECT& windowRect, const std::filesystem::path& path, std::function<void(bool saved)> done) {
+    if (!frozen_) return false;
+    const FitRect fit = FitInto({frozenTex_.w, frozenTex_.h}, {presenter_.Width(), presenter_.Height()});
+    const double scaleX = frozenTex_.w / (double)(fit.x1 - fit.x0), scaleY = frozenTex_.h / (double)(fit.y1 - fit.y0);
+    auto toImage = [](LONG window, float origin, double scale, UINT size) {
+        return (LONG)std::clamp(std::lround((window - origin) * scale), 0L, (long)size);
+    };
+    const RECT r{toImage(windowRect.left, fit.x0, scaleX, frozenTex_.w), toImage(windowRect.top, fit.y0, scaleY, frozenTex_.h),
+                 toImage(windowRect.right, fit.x0, scaleX, frozenTex_.w), toImage(windowRect.bottom, fit.y0, scaleY, frozenTex_.h)};
+    if (r.right - r.left < kMinSavedPixels || r.bottom - r.top < kMinSavedPixels) return false;
+    const Device::Tex crop = dev_.CreateTex((UINT)(r.right - r.left), (UINT)(r.bottom - r.top), DXGI_FORMAT_R8G8B8A8_UNORM, false, false);
+    const D3D11_BOX box{(UINT)r.left, (UINT)r.top, 0, (UINT)r.right, (UINT)r.bottom, 1};
+    dev_.Context()->CopySubresourceRegion(crop.tex.Get(), 0, 0, 0, 0, frozenTex_.tex.Get(), 0, &box);
+    SavePngAsync(dev_, crop, path, std::move(done));
+    return true;
 }
 
 void Pipeline::BeginPause(std::string label) {

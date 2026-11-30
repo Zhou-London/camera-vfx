@@ -68,8 +68,13 @@ SettingItem& App::SettingsMenu::Add(SettingId id, SettingItem::Kind kind, const 
 void App::HandleKeys() {
     RunKeyScript();
     for (SettingCmd c; !g_quitRequested && telemetry_.PopSetting(c);) ApplySetting(c.id, c.value);
-    if (const int key = pipeline_.PopKey()) PressKey(key);
+    if (const int key = pipeline_.PopKey()) PressWindowKey(key);
     if (const int key = telemetry_.PopKey()) PressKey(key);
+}
+
+void App::PressWindowKey(int key) {
+    if (guiOn_ && gui_.OnKey(key)) return;
+    PressKey(key);
 }
 
 void App::PressKey(int key) {
@@ -82,7 +87,7 @@ void App::RunKeyScript() {
     while (!g_quitRequested && keyScriptPos_ < options_.keyScript.size() && elapsedSec >= options_.keyScript[keyScriptPos_].atSec) {
         const KeyScriptStep step = options_.keyScript[keyScriptPos_++];
         if (step.key) {
-            PressKey(step.key);
+            PressWindowKey(step.key);
             continue;
         }
         if (settingsDirty_) PublishSettings();

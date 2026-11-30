@@ -64,6 +64,8 @@ App::App(const Options& options)
 App::~App() {
     StopDashboard();
     audio_.Stop();
+    gui_.Stop();
+    agent_.reset();
 }
 
 bool App::Init(HINSTANCE inst) {
@@ -79,6 +81,7 @@ bool App::Init(HINSTANCE inst) {
 
 int App::Run() {
     StartDashboard();
+    StartGui();
     pipeline_.Start();
     lastReport_ = pipeline_.StartQpc();
     bool audioStarted = false;
@@ -89,6 +92,7 @@ int App::Run() {
         }
         HandleKeys();
         if (g_quitRequested) break;
+        UpdateGui(Qpc::Now());
         pipeline_.Step();
         Report(Qpc::Now(), false);
     }

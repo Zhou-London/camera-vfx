@@ -52,11 +52,12 @@ bool ReadBack(ID3D11DeviceContext* ctx, ID3D11Texture2D* staging, UINT w, UINT h
 
 }
 
-void SavePngAsync(Device& dev, const Device::Tex& tex, const std::filesystem::path& path) {
+void SavePngAsync(Device& dev, const Device::Tex& tex, const std::filesystem::path& path, std::function<void(bool saved)> done) {
     D3D11_TEXTURE2D_DESC desc{};
     tex.tex->GetDesc(&desc);
     if (desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) {
         LOGW("cannot save %s: texture format %d is not RGBA8", WideToUtf8(path.c_str()).c_str(), (int)desc.Format);
+        if (done) done(false);
         return;
     }
     desc.Usage = D3D11_USAGE_STAGING;
@@ -66,17 +67,19 @@ void SavePngAsync(Device& dev, const Device::Tex& tex, const std::filesystem::pa
     ComPtr<ID3D11Texture2D> staging;
     if (FAILED(dev.D3dDevice()->CreateTexture2D(&desc, nullptr, &staging))) {
         LOGW("cannot save %s: no staging texture", WideToUtf8(path.c_str()).c_str());
+        if (done) done(false);
         return;
     }
     ComPtr<ID3D11DeviceContext> ctx = dev.Context();
     ctx->CopyResource(staging.Get(), tex.tex.Get());
     ctx->Flush();
-    std::thread([ctx, staging, path, w = desc.Width, h = desc.Height] {
+    std::thread([ctx, staging, path, w = desc.Width, h = desc.Height, done = std::move(done)] {
         SetThreadDescription(GetCurrentThread(), L"CameraVFX png");
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         std::vector<BYTE> bgr;
         const bool ok = ReadBack(ctx.Get(), staging.Get(), w, h, bgr) && WritePng(path, w, h, bgr);
         if (!ok) LOGW("cannot save %s", WideToUtf8(path.c_str()).c_str());
+        if (done) done(ok);
         if (SUCCEEDED(com)) CoUninitialize();
     }).detach();
 }

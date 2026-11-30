@@ -9,6 +9,33 @@ constexpr LONG kWindowedWidth = 1920, kWindowedHeight = 1080, kWindowedOffset = 
 constexpr UINT kBufferCount = 2;
 constexpr UINT kMaxFrameLatency = 1;
 constexpr DWORD kWaitReadyTimeoutMs = 100;
+constexpr size_t kMaxQueuedMouseEvents = 256;
+
+LPARAM ClientPos(HWND h, LPARAM screenPos) {
+    POINT p{(short)LOWORD(screenPos), (short)HIWORD(screenPos)};
+    ScreenToClient(h, &p);
+    return MAKELPARAM(p.x, p.y);
+}
+}
+
+void Presenter::PushMouse(MouseEvent::Kind kind, LPARAM clientPos, bool right, int wheel) {
+    if (kind == MouseEvent::Kind::Move && !mouse_.empty() && mouse_.back().kind == MouseEvent::Kind::Move) mouse_.pop_back();
+    if (mouse_.size() >= kMaxQueuedMouseEvents) mouse_.pop_front();
+    mouse_.push_back({kind, (short)LOWORD(clientPos), (short)HIWORD(clientPos), right, wheel});
+}
+
+bool Presenter::PopMouse(MouseEvent& e) {
+    if (mouse_.empty()) return false;
+    e = mouse_.front();
+    mouse_.pop_front();
+    return true;
+}
+
+void Presenter::SetCursorVisible(bool visible) {
+    if (cursorVisible_ == visible) return;
+    cursorVisible_ = visible;
+    POINT p;
+    if (GetCursorPos(&p) && WindowFromPoint(p) == hwnd_) SetCursor(visible ? LoadCursorW(nullptr, IDC_ARROW) : nullptr);
 }
 
 LRESULT CALLBACK Presenter::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -16,13 +43,26 @@ LRESULT CALLBACK Presenter::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CLOSE: if (self) self->quit_ = true; return 0;
     case WM_KEYDOWN:
-        if (self) {
-            if (wp == VK_ESCAPE) self->quit_ = true;
-            else self->key_ = (int)wp;
-        }
+        if (self) self->key_ = (int)wp;
         return 0;
     case WM_SIZE: if (self) self->resized_ = true; return 0;
-    case WM_SETCURSOR: if (LOWORD(lp) == HTCLIENT) { SetCursor(nullptr); return TRUE; } break;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            SetCursor(self && self->cursorVisible_ ? LoadCursorW(nullptr, IDC_ARROW) : nullptr);
+            return TRUE;
+        }
+        break;
+    case WM_MOUSEMOVE: if (self) self->PushMouse(MouseEvent::Kind::Move, lp, false, 0); return 0;
+    case WM_LBUTTONDOWN:
+        SetCapture(h);
+        if (self) self->PushMouse(MouseEvent::Kind::Down, lp, false, 0);
+        return 0;
+    case WM_LBUTTONUP:
+        ReleaseCapture();
+        if (self) self->PushMouse(MouseEvent::Kind::Up, lp, false, 0);
+        return 0;
+    case WM_RBUTTONDOWN: if (self) self->PushMouse(MouseEvent::Kind::Down, lp, true, 0); return 0;
+    case WM_MOUSEWHEEL: if (self) self->PushMouse(MouseEvent::Kind::Wheel, ClientPos(h, lp), false, GET_WHEEL_DELTA_WPARAM(wp)); return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }

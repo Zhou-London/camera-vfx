@@ -101,7 +101,7 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 
 ## 按键与设置弹窗
 
-**s** 打开设置弹窗，**m** 静音，**esc** 或 Ctrl+C 退出。视频窗口里 esc 和 m 同样有效。
+**s** 打开设置弹窗，**m** 静音，**esc** 或 Ctrl+C 退出。视频窗口里 esc 和 m 同样有效。视频窗口里另有 **c** 截图、**tab** 开关 Claude 面板，见下一节。
 
 弹窗在终端表盘里：j/k 移动，h/l 改值，空格开关，回车执行，s 或 esc 关闭。
 
@@ -115,13 +115,25 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 
 切换格式、分辨率或模型档位时先暂停：画面停在变暗的最后一帧上显示加载进度，加载完再继续。`ui = plain` 时没有弹窗，可用 `--key-script 10:fg-quality=medium,30:esc` 按时间改设置。
 
+## 截图与 Claude
+
+在视频窗口里移动鼠标会出现工具条（截图 / 面板 / 新对话），3 秒不动自动隐藏。`--no-gui` 关掉全部画面控件。
+
+* **截图**：按 **c** 或点"截图"，画面冻结并变暗；拖动选出区域，或按 **Enter** 取全画面；**Esc** 或右键取消。松开后在选区旁弹出菜单，点一项或按数字键：**0** 仅保存，**1–9** 保存并把截图连同对应的预设 Prompt 发给 Claude。
+* **保存位置**：exe 旁的 `screenshots\年-月-日\时分秒-毫秒.png`，`screenshot-dir` 可以改。存的是 VFX 之前的源画面，不含画面上的控件。
+* **预设 Prompt**：exe 旁的 `CameraVFX.prompts.txt`（`prompts` 可以指定别的文件），每个 `[名称]` 一段，最多 9 个，改完重启生效。
+* **Claude**：需要本机装好并登录 [Claude Code](https://code.claude.com/docs/en/setup)（`claude` 在 PATH 里）。第一次发送预设时启动子进程，回答显示在右侧面板里，滚轮翻看；同一会话里连续提问会带着上下文，"新对话"重新开始。`--no-agent` 只保留截图。
+* 子进程命令由 `agent-command` 决定，默认 `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto`，在截图目录里运行。想换模型或限制工具就在这里加参数，例如末尾加 `--model haiku` 或 `--tools "Read,WebSearch,WebFetch"`。
+
+注意两点：auto 权限模式下 Claude Code 可以自行使用工具（执行命令、读写文件、联网），而发给它的截图内容来自屏幕，画面里的文字有可能被它当成指令；每次提问按你 Claude Code 的默认模型计费，面板里每条回答下面写着耗时和费用。
+
 ## 测量与测试
 
 * 坏帧检测：内容帧率稳定（如 60 Hz 信号里的 30 fps）时，每个内容帧应该原样出现两次。如果采集卡送来的原始数据里，本该重复的那一帧却有成片的行变了，节奏前后又没乱，就记一条 `capture: suspect frame` 警告，状态行计入 `suspect`，并把这对帧存成 PNG 到 `logs\suspect-frames\`（每次运行最多 8 对，文件夹只保留最新 64 张）。比对的是 CPU 收到的原始字节，在任何 GPU 处理之前，所以报出来就说明数据从采集卡过来时已经坏了；内容是 60 fps 时没有可比的重复帧，查不出来。
 * `--csv 文件`：逐帧时间记录；`--report-detail`：每次状态都打印分段 p50 / p99 表。指标定义见 [DESIGN.md](docs/DESIGN.md)。
 * `tools/bench.sh [秒数]`（Git Bash）：依次跑直通、补帧、全链路等配置，结果写到 `out/bench/`。exe 位置可用 `CAMERAVFX_EXE` 指定。
 * HDMI 回环：`--timecode` 在画面顶部画时间码条，把显卡输出接回采集卡，加 `--decode-timecode` 即得到上屏到采集的延迟。`--marker` 画一个闪烁方块，供光电二极管或慢动作拍摄校准。
-* `ctest --preset release`：`pacing_test`（出帧节奏仿真）、`startup_test`（真实开机过程回归）、`repeat_test`（重复帧检测）、`glitch_test`（坏帧检测）、`log_test`（异步日志）。
+* `ctest --preset release`：`pacing_test`（出帧节奏仿真）、`startup_test`（真实开机过程回归）、`repeat_test`（重复帧检测）、`glitch_test`（坏帧检测）、`log_test`（异步日志）、`agent_test`（JSON 解析与预设文件）。
 * `CameraVFX.exe --selftest`：补帧画质对真值的 PSNR、超分 / TrueHDR 耗时、HDR 通道顺序、时间码编解码，不需要采集卡。
 * `audio_test`：对真实音频设备测试；`tui_demo`：表盘演示。
 

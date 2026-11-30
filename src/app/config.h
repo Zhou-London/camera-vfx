@@ -77,6 +77,12 @@ struct Options {
     bool marker = false;
     bool d3dDebug = false;
 
+    bool gui = true;
+    std::string screenshotDir;
+    bool agent = true;
+    std::string agentCommand = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto";
+    std::string prompts;
+
     bool list = false;
     bool selftest = false;
     std::string config;
