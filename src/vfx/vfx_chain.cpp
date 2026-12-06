@@ -605,8 +605,9 @@ VfxOutput VfxChain::Process(const SourceFrame& a, const SourceFrame* b, float t,
     Output& out = p.cfg.sr && !scaled ? p.srOffOut : p.out;
     if (NvCV_Status s = NvCVImage_MapResource(&out.interop, p.stream.handle); s != NVCV_SUCCESS) return p.Fail(Failure::OutputMap, s);
     const NvCV_Status transfer = NvCVImage_Transfer(cur, &out.interop, 1.f, p.stream.handle, &p.transferStaging);
+    // Record the end event before unmapping so WDDM flushes it with the transfer instead of stalling it until the next frame.
+    if (transfer == NVCV_SUCCESS) p.timer.End();
     NvCVImage_UnmapResource(&out.interop, p.stream.handle);
-    p.timer.End();
     if (transfer != NVCV_SUCCESS) return p.Fail(Failure::OutputTransfer, transfer);
     if (out.encoding == Encoding::Pq) p.UnpackRgb10a2(out);
     return {&out.tex, out.encoding, generated};
