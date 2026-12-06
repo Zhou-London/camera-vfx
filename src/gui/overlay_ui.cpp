@@ -7,6 +7,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <format>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -55,10 +56,12 @@ const D2D1_COLOR_F kCodeText = {0.80f, 0.86f, 0.95f, 1.f};
 enum class Mode { Idle, Selecting, Choosing };
 
 constexpr int kNoItem = -1;
-enum Item : int { kCaptureButton = 0, kPanelButton, kNewChatButton, kHideButton, kShowButton, kCaptureFull = 10, kCaptureConfirm, kCaptureCancel, kPanelClose = 20, kPresetBase = 100, kMenuBase = 200 };
+enum Item : int { kCaptureButton = 0, kPanelButton, kNewChatButton, kHideButton, kShowButton, kClearHeldButton, kCaptureFull = 10, kCaptureConfirm, kCaptureCancel, kPanelClose = 20, kPresetBase = 100, kMenuBase = 200 };
 constexpr wchar_t kHintText[] = L"拖动选择截图区域";
-constexpr wchar_t kEmptyPanelText[] = L"点下面的预设，截取当前全画面发给 Claude；也可以先点「截图」选一块区域。";
+constexpr wchar_t kEmptyPanelText[] =
+    L"点下面的预设，截取当前全画面发给 Claude；也可以先点「截图」选一块区域。\n\n一屏放不下的内容：选区后点「暂存，继续截」，翻页再截，截到最后一张时选预设，几张一起提问。";
 constexpr wchar_t kPresetLabelText[] = L"截取全画面并提问";
+constexpr wchar_t kHoldLabel[] = L"暂存，继续截";
 constexpr wchar_t kSaveOnlyLabel[] = L"仅保存";
 constexpr wchar_t kCancelLabel[] = L"取消";
 
@@ -79,6 +82,7 @@ struct Model {
     bool hasSelection = false;
     RECT selection{};
     std::vector<std::string> presets;
+    int held = 0;
     std::vector<Entry> entries;
     float scroll = 0;
     std::string toast;
@@ -87,7 +91,10 @@ struct Model {
     bool ShowRestore() const { return hidden && controls; }
     bool ShowPanel() const { return mode == Mode::Idle && panel && !hidden; }
     bool ShowToast() const { return !toast.empty() && !hidden; }
-    int MenuItems() const { return (int)presets.size() + 2; }
+    // The menu under a selection: save only, one item per preset, hold for a later question (only with presets,
+    // there is nothing to ask otherwise), cancel.
+    int HoldItem() const { return presets.empty() ? kNoItem : (int)presets.size() + 1; }
+    int MenuItems() const { return (int)presets.size() + (presets.empty() ? 2 : 3); }
 };
 
 struct Hot {
@@ -125,6 +132,7 @@ Layout LayOut(const Model& m) {
     std::vector<int> toolbar{kCaptureButton};
     if (chat) toolbar.insert(toolbar.end(), {kPanelButton, kNewChatButton});
     toolbar.push_back(kHideButton);
+    if (chat && m.held > 0) toolbar.push_back(kClearHeldButton);
     const int toolbarButtons = (int)toolbar.size();
     l.toolbar = {margin, margin, margin + toolbarButtons * buttonW + (toolbarButtons - 1) * gap, margin + buttonH};
     if (m.ShowRestore()) toolbar = {kShowButton};
@@ -216,11 +224,11 @@ public:
             return Mix(within(m.hover), m.padFocus ? within(m.focus) : 0);
         };
         Element now[kElementCount];
-        now[kToolbarElement] = {m.ShowToolbar() || m.ShowRestore(), l.toolbar, Mix(Mix(pointed(kCaptureButton, kShowButton), m.panel), m.hidden)};
+        now[kToolbarElement] = {m.ShowToolbar() || m.ShowRestore(), l.toolbar, Mix(Mix(Mix(pointed(kCaptureButton, kClearHeldButton), m.panel), m.hidden), m.held)};
         now[kCaptureBarElement] = {m.mode == Mode::Selecting, l.captureBar, Mix(pointed(kCaptureFull, kCaptureCancel), m.hasSelection)};
-        now[kMenuElement] = {m.mode == Mode::Choosing, l.menu, Mix(pointed(kMenuBase, kMenuBase + m.MenuItems()), m.presets.size())};
+        now[kMenuElement] = {m.mode == Mode::Choosing, l.menu, Mix(Mix(pointed(kMenuBase, kMenuBase + m.MenuItems()), m.presets.size()), m.held)};
         const size_t panelSignature = Mix(Mix(EntriesHash(m.entries), (size_t)std::lround(m.scroll * 8)), pointed(kPanelClose, kPresetBase + (int)m.presets.size()));
-        now[kPanelElement] = {m.ShowPanel(), l.panel, panelSignature};
+        now[kPanelElement] = {m.ShowPanel(), l.panel, Mix(panelSignature, m.held)};
         now[kToastElement] = {m.ShowToast(), l.toast, HashOf(m.toast)};
 
         D2D1_RECT_F dirty{(float)size_.width, (float)size_.height, 0, 0};
@@ -339,6 +347,7 @@ private:
         Button(m, l, kNewChatButton, L"新对话", kText, kBackground);
         Button(m, l, kHideButton, L"隐藏", kMuted, kBackground);
         Button(m, l, kShowButton, L"显示控件", kText, kBackground);
+        Button(m, l, kClearHeldButton, std::format(L"清空 {} 张", m.held), kAccent, kBackground);
     }
 
     void DrawCaptureBar(const Model& m, const Layout& l) {
@@ -351,10 +360,14 @@ private:
 
     void DrawMenu(const Model& m, const Layout& l) {
         Fill(l.menu, kBackground, l.scale);
-        const int last = m.MenuItems() - 1;
+        const int last = m.MenuItems() - 1, hold = m.HoldItem();
+        const std::wstring together = m.held > 0 ? std::format(L"（共 {} 张）", m.held + 1) : std::wstring();
         for (int i = 0; i <= last; i++) {
-            const std::wstring text = i == 0 ? std::wstring(kSaveOnlyLabel) : i == last ? std::wstring(kCancelLabel) : Utf8ToWide(m.presets[i - 1].c_str());
-            Button(m, l, kMenuBase + i, text, i == 0 || i == last ? kMuted : kText, kRaised);
+            const std::wstring text = i == 0      ? std::wstring(kSaveOnlyLabel)
+                                      : i == last ? std::wstring(kCancelLabel)
+                                      : i == hold ? kHoldLabel + (m.held > 0 ? std::format(L"（已有 {} 张）", m.held) : std::wstring())
+                                                  : Utf8ToWide(m.presets[i - 1].c_str()) + together;
+            Button(m, l, kMenuBase + i, text, i == 0 || i == last ? kMuted : i == hold ? kAccent : kText, kRaised);
         }
     }
 
@@ -521,7 +534,7 @@ private:
         Button(m, l, kPanelClose, L"✕", kText, kRaised);
         if (!m.presets.empty()) {
             ComPtr<IDWriteTextLayout> label;
-            const std::wstring text = kPresetLabelText;
+            const std::wstring text = m.held > 0 ? std::format(L"用已暂存的 {} 张提问", m.held) : std::wstring(kPresetLabelText);
             if (SUCCEEDED(dwrite_->CreateTextLayout(text.c_str(), (UINT32)text.size(), body_.Get(), l.presetLabel.right - l.presetLabel.left, kUnboundedHeight, &label))) {
                 label->SetFontSize(kSmallFont * s, {0, (UINT32)text.size()});
                 brush_->SetColor(kMuted);
@@ -714,6 +727,8 @@ struct OverlayUi::Impl {
             actions.push_back({UiAction::Kind::NewChat});
         } else if (id == kHideButton || id == kShowButton) {
             SetHidden(id == kHideButton);
+        } else if (id == kClearHeldButton) {
+            actions.push_back({UiAction::Kind::ClearHeld});
         } else if (id == kCaptureFull) {
             model.selection = {0, 0, (LONG)model.window.width, (LONG)model.window.height};
             model.hasSelection = true;
@@ -728,8 +743,9 @@ struct OverlayUi::Impl {
             actions.push_back({UiAction::Kind::QuickAsk, {}, id - kPresetBase});
         } else if (id >= kMenuBase && id < kMenuBase + model.MenuItems() && model.mode == Mode::Choosing) {
             const int item = id - kMenuBase;
-            if (item <= presets) actions.push_back({UiAction::Kind::Capture, model.selection, item - 1});
-            EndCapture(item > presets);
+            if (item == model.HoldItem()) actions.push_back({UiAction::Kind::Capture, model.selection, UiAction::kHold});
+            else if (item <= presets) actions.push_back({UiAction::Kind::Capture, model.selection, item - 1});
+            EndCapture(item == model.MenuItems() - 1);
         }
     }
 
@@ -920,6 +936,8 @@ bool OverlayUi::OnKey(int vk) {
         s.Activate(kCaptureFull);
     } else if (vk >= '0' && vk <= '9' && mode == Mode::Choosing) {
         if ((size_t)(vk - '0') <= s.model.presets.size()) s.Activate(kMenuBase + (vk - '0'));
+    } else if (vk == 'A' && mode == Mode::Choosing && s.model.HoldItem() != kNoItem) {
+        s.Activate(kMenuBase + s.model.HoldItem());
     } else {
         return false;
     }
@@ -1004,6 +1022,14 @@ bool OverlayUi::PopAction(UiAction& action) {
 void OverlayUi::CancelCapture() {
     std::lock_guard<std::mutex> lk(p_->m);
     p_->EndCapture(false);
+    p_->Refresh();
+}
+
+void OverlayUi::SetHeld(int count) {
+    std::lock_guard<std::mutex> lk(p_->m);
+    if (p_->model.held == count) return;
+    p_->model.held = count;
+    p_->Changed();
     p_->Refresh();
 }
 

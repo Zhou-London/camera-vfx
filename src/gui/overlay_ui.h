@@ -17,8 +17,12 @@ struct UiMouse {
 };
 
 struct UiAction {
-    enum class Kind { BeginCapture, CancelCapture, Capture, QuickAsk, NewChat };
+    // Capture carries the selection and what to do with the shot: a preset to ask, kSaveOnly, or kHold to keep it
+    // for a later question. QuickAsk is a preset button of the panel: the held shots if there are any, else the
+    // whole picture as it is now.
+    enum class Kind { BeginCapture, CancelCapture, Capture, QuickAsk, NewChat, ClearHeld };
     static constexpr int kSaveOnly = -1;
+    static constexpr int kHold = -2;
     Kind kind = Kind::BeginCapture;
     RECT rect{};
     int preset = kSaveOnly;
@@ -50,6 +54,8 @@ public:
     void OnPad(const PadEvent& e, int64_t now);
     bool PopAction(UiAction& action);
     void CancelCapture();
+    // How many shots are held for the next question: shown on the controls, with a button to drop them.
+    void SetHeld(int count);
 
     void BeginAnswer(std::string title);
     void SetActivity(std::string text);

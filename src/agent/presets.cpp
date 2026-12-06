@@ -79,11 +79,27 @@ std::vector<Preset> LoadPresets(const std::filesystem::path& folder) {
         if (prompt.empty()) LOGW("prompts: %s is empty or cannot be read", WideToUtf8(f.path.filename().c_str()).c_str());
         else presets.push_back({WideToUtf8(f.label.c_str()), std::move(prompt)});
     }
-    if (presets.empty()) {
-        LOGW("prompts: no .md or .txt file in %s; using the built-in prompt", WideToUtf8(folder.c_str()).c_str());
-        presets.push_back({"讲解画面", "这是我正在看的画面的截图。用简洁的中文说明画面里正在发生什么、有哪些关键信息。分点回答，控制在 150 字以内。"});
-    }
+    if (presets.empty()) LOGW("prompts: no .md or .txt file in %s, so there is nothing to ask Claude", WideToUtf8(folder.c_str()).c_str());
     return presets;
+}
+
+std::string LoadMessageTemplate(const std::filesystem::path& file) {
+    std::string text = ReadPrompt(file);
+    const std::string name = WideToUtf8(file.c_str());
+    if (text.empty()) LOGW("prompts: the message template %s is missing or empty, so Claude cannot be asked", name.c_str());
+    else if (text.find(kPromptMark) == std::string::npos) LOGW("prompts: %s has no %s, so the preset itself is not sent", name.c_str(), kPromptMark.data());
+    return text;
+}
+
+std::string FillMessage(std::string_view messageTemplate, std::string_view prompt, const std::vector<std::filesystem::path>& files) {
+    std::string list;
+    for (const std::filesystem::path& file : files) list += (list.empty() ? "" : "\n") + WideToUtf8(file.c_str());
+    // The preset goes in first, so that it can name the files itself.
+    std::string message(messageTemplate);
+    const std::pair<std::string_view, std::string_view> marks[] = {{kPromptMark, prompt}, {kFilesMark, list}};
+    for (const auto& [mark, value] : marks)
+        for (size_t at = 0; (at = message.find(mark, at)) != std::string::npos; at += value.size()) message.replace(at, mark.size(), value);
+    return message;
 }
 
 }

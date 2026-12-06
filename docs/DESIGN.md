@@ -39,11 +39,12 @@ src/vfx/    VFX 功能：Maxine 补帧 / 超分 / TrueHDR（cameravfx_vfx），V
 src/model/  数据模型（cameravfx_model，只有头文件）：状态、设置项与设置命令、逐帧延迟样本，以及渲染线程和界面线程之间的 Telemetry 通道
 src/ui/     TUI：终端表盘（cameravfx_ui），只认 model；面板按版面组合（latency / status）
 src/gui/    画面上的控件（cameravfx_gui）：工具条、截图选区菜单、Claude 回答面板（Markdown）、手柄输入，产出叠加层图像
-src/agent/  Claude Code 子进程（cameravfx_agent）：stream-json 收发、预设 Prompt、截图编码
+src/agent/  Claude Code 子进程（cameravfx_agent）：stream-json 收发、预设 Prompt、消息模板
+src/ocr/    截图 → Markdown（cameravfx_ocr）：OXR 服务的 HTTP 客户端（单张与批量），保存 .md，探测服务是否在线
 src/app/    组装：选项、设置菜单、状态与报告（cameravfx_app），把以上各模块接起来
 ```
 
-依赖只有一个方向：`util ← core ← vfx`，`util ← model ← ui`，`util ← gui`，`util ← agent`，`app` 在最上面。
+依赖只有一个方向：`util ← core ← vfx`，`util ← model ← ui`，`util ← gui`，`util ← agent`，`util ← ocr`，`app` 在最上面。
 
 * core 不认识 NVIDIA SDK 和 FTXUI，include 路径里只有 `src/core`。不给 FrameStage 时就是纯采集 → 显示：`tests/pipeline_demo.cpp` 只链接 core。
 * Pipeline 向外通知走 `PipelineListener`（暂停 / 恢复、加载画面的每一帧、每个上屏帧、倍数被 GPU 压低、被 DWM 合成），状态通过只读访问器取。它不产生界面文字。
@@ -61,14 +62,36 @@ src/app/    组装：选项、设置菜单、状态与报告（cameravfx_app）�
 * 回答按 Markdown 的常用子集解析成块（标题、段落、列表项、引用、代码块、分隔线、表格行）和行内样式区间，每块一个 DirectWrite 文本布局，纵向排开后按滚动位置裁剪绘制；内容或宽度不变时布局复用。
 * 截图时画面冻结在最新的源内容帧上（VFX 之前、源分辨率、SDR），所以存下来的就是选区里的原始采集内容，不含控件。采集、节奏和声音在冻结期间照常运行。面板里的预设按钮不进入选区：冻结、取全画面、解冻在同一帧内完成。
 * 选区从窗口坐标换算到图像坐标，裁剪后在后台线程回读并写成 PNG：`screenshots\<年-月-日>\<时分秒-毫秒>.png`。
-* 编译期开关：`CAMERAVFX_OVERLAY=OFF` 时 gui 模块不参与构建，core 里的叠加层纹理、选区高亮、鼠标事件队列、`Freeze` / `SaveFrozen` 和着色器里的混合分支都不编译；`CAMERAVFX_AGENT=OFF` 只去掉 agent 模块和 app 里对应的接线；`CAMERAVFX_VFX=OFF` 时 vfx 模块只剩档位名称表，`VfxStage` 换成一个什么都不做的替身，Pipeline 不带处理插槽运行。预设 `game`（无叠加层）和 `office`（无 VFX）就是这三个开关的两种组合。
+* 编译期开关：`CAMERAVFX_OVERLAY=OFF` 时 gui 模块不参与构建，core 里的叠加层纹理、选区高亮、鼠标事件队列、`Freeze` / `SaveFrozen` 和着色器里的混合分支都不编译；`CAMERAVFX_AGENT=OFF` 只去掉 agent 模块和 app 里对应的接线；`CAMERAVFX_VFX=OFF` 时 vfx 模块只剩档位名称表，`VfxStage` 换成一个什么都不做的替身，Pipeline 不带处理插槽运行。预设 `game`（无叠加层）和 `office`（无 VFX）就是这三个开关的两种组合。`CAMERAVFX_OCR` 默认关，只有 `office` 打开：关着时 ocr 模块不参与构建。
 
 ### Claude Code 子进程
 
 * 命令行由 `agent-command` 给出，默认 `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto`，工作目录是截图根目录。第一次发送预设时才启动，之后一直复用同一会话，直到"新对话"或退出；放进 Job 对象，随本程序一起结束。
-* 写入 stdin 的每一行是一条用户消息：`{"type":"user","message":{"role":"user","content":[图片块, 文本块]},"parent_tool_use_id":null}`。图片是截图缩到长边 1568 以内的 JPEG（base64），文本是预设 Prompt 加截图文件路径。
+* 写入 stdin 的每一行是一条用户消息：`{"type":"user","message":{"role":"user","content":[文本块]},"parent_tool_use_id":null}`，只有一个文本块。截图的内容不进消息，图片不内嵌，识别出的文字也不粘贴：消息告诉 Claude 去读哪些文件，它用自己的 Read 工具去读（工作目录就是截图根目录）。
+* 代码里没有任何发给 Claude 的话。消息的每一个字都来自 `prompts\`：预设文件，加上包着预设的消息模板（`_消息模板-图片.md` 交给它截图文件，`_消息模板-文本.md` 交给它识别结果文件）。模板里的 `{prompt}` 换成预设，`{files}` 换成文件的完整路径（每行一个，按截图顺序）；先填预设再填文件，所以预设里也能用 `{files}`。这些文件启动时读入，改完重启生效，不用重新编译。
+* 没有内置的退路：没有预设文件就没有可问的按钮，没有模板文件则提问直接失败并说明缺的是模板。仓库里模板的默认措辞只有"先读取下面的文件 / 图片，再按后面的要求回答"，不说内容从哪来，也不提几张之间有没有重叠，这些由用户自己决定写不写。
+* 构建时 `prompts\` 里的文件逐个拷到 exe 旁边，已有同名文件的不覆盖：那一份是用户自己改的。
 * stdout 每行一个 JSON：`system/init`（会话与模型）、`assistant`（`text` 块进面板，`tool_use` / `thinking` 只更新状态行）、`result`（一轮结束，带耗时与费用；`subtype` 不是 `success` 时显示错误）。上一轮的 `result` 到达后才发下一条。
+* 思考的内容 Claude Code 不给（`thinking` 块的文字是空的，而且整块要等想完才到），但思考期间它会陆续写出 `system/thinking_tokens`，带着估计的思考 token 数。会话把每一行的增量（`estimated_tokens_delta`）作为 `Thinking` 事件交出去；app 累加后和提问以来的秒数一起写进状态行：`思考中… · 12 s · 约 273 tokens`。`thinking` 块到达说明想完了（`Thought` 事件），状态行改成"思考完毕，输出中…"：接下来的回答或工具调用是整块到的，生成期间没有别的消息。实测这个块有时在想完的那一刻就到（离回答还有几秒），有时和回答同时到；后一种情况下最后一次估计之后的几秒里状态行仍是"思考中…"，只有秒数在走。状态行只在 Claude 换了一件事做、或者秒数变了的时候改写，所以每秒最多重排一次面板，其余的行类型一律忽略。
 
+### 暂存截图：几屏内容一起提问
+
+* 一屏放不下的内容要截几次，中间还得去翻页，而截图期间画面是冻结的。所以不是在一次冻结里连选几块，而是每张各自"冻结、选区、解冻"：选区菜单里的"暂存，继续截"只把这一张留下，画面随即恢复；截到最后一张时选预设，暂存的几张连同这一张按截图顺序一起提问。
+* 有暂存时，面板里的预设按钮不再截取全画面，而是直接拿暂存的几张提问；工具条多出"清空 N 张"。gui 只发动作（`Capture` 带 `kHold`、`QuickAsk`、`ClearHeld`）并显示 app 告诉它的张数（`SetHeld`），暂存列表本身在 app 里。最多暂存 9 张；"新对话"清空暂存。
+* 截图在后台线程上写盘，完成的先后不保证。app 把每个动作按发生顺序排进 `shotSteps_`（一张截图、"用暂存的提问"、"清空暂存"），只有排在前面的都完成了才执行下一个，所以暂存的顺序和提问取走哪几张不受写盘快慢影响。
+* agent 的一次请求带一组截图：不带 OCR 时交给 Claude 的就是这组截图文件；带 OCR 时整组先交给 `prepare`，换成对应的 `.md` 文件。
+
+### OCR：让 Claude 读文字而不是看图
+
+* 只在 `office` 版里。模型（OXR-1.0）不在本进程里：它跑在 WSL2 的 Docker 容器中（`tools/deploy_oxr_wsl.sh` 部署），对外是一个 HTTP 接口。它的 C++ 客户端原先是独立的库 camss-ocr，现在是 ocr 模块的一部分，和项目一起编译：`ocr.h` / `client.cpp` / `response_parser.cpp`（命名空间 `camss::ocr`，自带的 `third_party/httplib` 和 `third_party/nlohmann` 只对这个模块可见）。`ocr_service` 在它上面包一层：整理 Markdown、存文件、探测服务。
+* 批量：服务的接口一次请求只收一个文件，模型自己会把同时到达的请求合成一批来算。所以 `Client::recognize_files` 的"批量"是同时发出最多 N 个请求（每个请求一个线程，各用各的连接），结果按输入顺序返回，一张失败不影响其余。实测（RTX 5090，1080p 整屏文字）3 张逐张约 7.1 秒、一起约 3.0 秒；6 张是 14.1 秒对 3.6 秒。`OcrService::ReadAll` 一批最多同时 9 个，和暂存上限一致。
+* agent 不认识 ocr。`AgentOptions::prepare` 是一个"一组截图 → 一组要读的文件"的回调，由 app 接到 `OcrService::ReadAll` 上，返回每张截图的 `.md` 路径。给了这个回调，会话线程在发出请求之前先调用它，消息里列出的就是这些 `.md`；没给就列截图本身。用哪个消息模板由 app 按有没有 OCR 来选。
+* 几张截图之间重叠的行不处理：OXR 自己不做跨页合并（多页 PDF 也只是逐页拼接），程序不合并也不标注，Claude 读到的是各自独立的几个文件。
+* 识别在会话的工作线程上阻塞进行，渲染线程不受影响。事件多了三种：`Reading`（面板显示"识别文字…"或"识别 N 张截图里的文字…"）、`Skipped`（某一张没读出来，画面上提示一次）和 `Asked`（请求已写给 Claude，"等待 Claude…"）。一组里读不出来的那几张被跳过，不进文件列表；全都读不出来（没有文字、服务连不上、超时、`.md` 存不下来）时这一轮以 `Failed` 结束，不退回让它读图片；Claude 进程照常保留。"新对话"或退出发生在识别途中时，结果被丢弃。
+* OXR 会把页面里的图片裁出来，并在 Markdown 里留一行 `![](outputs/...)`，这个链接在本机不存在。`WithoutPictures` 去掉这种整行只有图片链接的行（围栏代码块里的不动），合并多余空行；去掉之后是空的就算"没有文字"。表格要求服务直接输出 Markdown 而不是 HTML。
+* 结果写在截图旁边、同名 `.md`，每张截图一个。Claude 读的就是这个文件，所以写不下来等于这张没读出来。
+* 服务状态：一个探测线程每 10 秒 GET 一次解析接口（任何 HTTP 应答都算在线，不触发推理），识别进行中不探测，因为那时一次真实请求的结果更可信。状态进 `AppStatus::ocr`，变化时画面上提示一次。
+* 退出时要等探测和进行中的识别返回：探测最多 2 秒（连接超时），识别最多 `ocr-timeout` 秒，客户端的请求不能中途取消。
 ## 2. 出帧节奏
 
 ### 2.1 两个时钟

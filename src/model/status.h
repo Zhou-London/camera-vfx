@@ -48,6 +48,7 @@ struct AppStatus {
     std::string screenshotDir;
     uint64_t screenshots = 0;
     std::string assistant;
+    std::string ocr;
     std::string notice;
     std::string loading;
     bool fgLoading = false, srLoading = false;

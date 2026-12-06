@@ -103,6 +103,7 @@ int RunWithOptions(const Options& o) {
         if (Lower(o.log) != "auto") OpenLogFile(o);
         MfCapture::ListDevices();
         AudioMonitor::ListDevices();
+        Device::List(o.gpu);
         return kExitOk;
     }
     OpenLogFile(o);

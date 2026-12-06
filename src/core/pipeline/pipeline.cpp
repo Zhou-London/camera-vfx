@@ -53,7 +53,7 @@ Pipeline::~Pipeline() {
 }
 
 bool Pipeline::Init(HINSTANCE inst) {
-    dev_.Create(opt_.d3dDebug);
+    if (!dev_.Create(opt_.d3dDebug, opt_.gpu)) return false;
     const D3D11_QUERY_DESC frameDoneQuery{D3D11_QUERY_EVENT, 0};
     HR_CHECK(dev_.D3dDevice()->CreateQuery(&frameDoneQuery, &frameDone_));
     profiler_.Init(dev_.D3dDevice());

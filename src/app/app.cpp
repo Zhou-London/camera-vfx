@@ -31,6 +31,7 @@ PipelineOptions PipelineOptionsFrom(const Options& o) {
     p.repeatMaxChanged = o.repeatMaxChanged;
     p.repeatMaxTile = o.repeatMaxTile;
     p.windowed = o.windowed;
+    p.gpu = o.gpu;
     p.monitor = o.monitor;
     p.hdrOutput = o.hdr;
     p.sdrWhiteNits = o.sdrWhiteNits;
@@ -48,6 +49,9 @@ Options Supported(Options o) {
 #if !CAMERAVFX_VFX
     if (o.fg || o.sr || o.hdr) LOGI("this build has no VFX: fg, sr and hdr are off");
     o.fg = o.sr = o.hdr = false;
+#endif
+#if !CAMERAVFX_OCR
+    o.ocr = false;
 #endif
     return o;
 }

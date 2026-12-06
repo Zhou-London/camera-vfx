@@ -225,20 +225,22 @@ template <class Field> Codec OptionalInteger(Field field, int lo, int hi, const 
             Range{(double)lo, (double)hi}};
 }
 
-Codec DeviceCodec() {
-    return {[](Target t, std::string_view v) {
+// An index, a piece of the name, or nothing chosen: that is written as noneName (an empty value always means it too).
+template <class Field> Codec Selector(Field field, const char* noneName) {
+    return {[=](Target t, std::string_view v) {
                 const std::string_view s = Trim(v);
                 const bool digits = !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
                 const std::optional<int> index = digits ? ParseInteger(s, 0, kMaxDeviceIndex) : std::nullopt;
-                if (s.empty()) t.options.device = std::monostate{};
-                else if (index) t.options.device = *index;
-                else t.options.device = Utf8ToWide(std::string(s).c_str());
+                if (s.empty() || Lower(s) == noneName) std::invoke(field, t.options) = std::monostate{};
+                else if (index) std::invoke(field, t.options) = *index;
+                else std::invoke(field, t.options) = Utf8ToWide(std::string(s).c_str());
                 return true;
             },
-            [](const Options& o) {
-                if (const int* index = std::get_if<int>(&o.device)) return Fmt(*index);
-                if (const std::wstring* name = std::get_if<std::wstring>(&o.device)) return WideToUtf8(name->c_str());
-                return std::string();
+            [=](const Options& o) {
+                const auto& selector = std::invoke(field, o);
+                if (const int* index = std::get_if<int>(&selector)) return Fmt(*index);
+                if (const std::wstring* name = std::get_if<std::wstring>(&selector)) return WideToUtf8(name->c_str());
+                return std::string(noneName);
             }};
 }
 
@@ -304,7 +306,7 @@ struct KeyName {
     const char* name;
     int key;
 };
-constexpr KeyName kKeyNames[] = {{"esc", VK_ESCAPE}, {"m", 'M'}, {"c", 'C'}, {"h", 'H'}, {"tab", VK_TAB}, {"enter", VK_RETURN}};
+constexpr KeyName kKeyNames[] = {{"esc", VK_ESCAPE}, {"m", 'M'}, {"c", 'C'}, {"h", 'H'}, {"a", 'A'}, {"tab", VK_TAB}, {"enter", VK_RETURN}};
 
 std::optional<KeyScriptStep> ParseKeyScriptStep(std::string_view item) {
     const size_t colon = item.find(':');
@@ -385,13 +387,14 @@ constexpr const char* kLogging = "logging / measurement";
 const std::vector<OptionDef>& Table() {
     static const std::vector<OptionDef> table = {
         {"help", kNoneArg, kActions, "show this help", Action(&ParseActions::help), true},
-        {"list", kNoneArg, kActions, "list video capture devices, their native formats and the audio endpoints", Switch(&Options::list), true},
+        {"list", kNoneArg, kActions, "list video capture devices, their native formats, the audio endpoints, the GPUs and the displays", Switch(&Options::list), true},
         {"selftest", kNoneArg, kActions, "offline quality and timing self test of the processing stages", Switch(&Options::selftest), true},
         {"print-config", kNoneArg, kActions, "print the effective options in configuration-file syntax and exit", Action(&ParseActions::printConfig), true},
         {"config", "FILE", kActions, "configuration file to read and to save to (default: CameraVFX.ini next to CameraVFX.exe)", ConfigFileCodec(), true},
         {"no-config", kNoneArg, kActions, "do not read the configuration file (saving still writes it)", Action(&ParseActions::noConfig), true},
 
-        {"device", "NAME|INDEX", kCapture, "video capture device: substring of its name or index from --list (empty: the first device)", DeviceCodec()},
+        {"device", "NAME|INDEX", kCapture, "video capture device: substring of its name or index from --list (empty: the first device)",
+         Selector(&Options::device, "")},
         {"format", "yuy2|nv12|p010|rgb24|rgb32", kCapture, "preferred native capture format",
          Choice(CaptureFormat, std::vector<std::pair<const char*, PixFmt>>{
                                    {"yuy2", PixFmt::YUY2}, {"nv12", PixFmt::NV12}, {"p010", PixFmt::P010}, {"rgb24", PixFmt::RGB24}, {"rgb32", PixFmt::RGB32}})},
@@ -457,7 +460,12 @@ const std::vector<OptionDef>& Table() {
         {"snap", "FRACTION", kPacing, "show a real frame instead of a generated one when the position is within FRACTION of it", Number(&Options::snap, 0, 0.5)},
         {"passthrough-sync", "N", kPacing, "passthrough: present sync interval (0: immediate, tearing)", Integer(&Options::passthroughSync, 0, 4)},
         {"windowed", kNoneArg, kPacing, "window instead of borderless fullscreen (VRR usually needs fullscreen)", Switch(&Options::windowed)},
-        {"monitor", "N", kPacing, "display output index", Integer(&Options::monitor, 0, 16)},
+        {"gpu", "auto|NAME|INDEX", kPacing,
+         "GPU that renders the picture and runs the VFX: substring of its name or index from --list (auto: the fastest one); "
+         "the display may be connected to another GPU",
+         Selector(&Options::gpu, "auto")},
+        {"monitor", "N", kPacing, "display index from --list: the displays connected to the chosen GPU come first, then those on the other GPUs",
+         Integer(&Options::monitor, 0, 16)},
 
         {"gui", kNoneArg, kAssist, "controls over the picture: toolbar, screenshot selection, the panel with Claude's answers", Switch(&Options::gui)},
         {"screenshot-dir", "DIR", kAssist, "where screenshots go, one folder per day (empty: screenshots next to CameraVFX.exe)", Text(&Options::screenshotDir)},
@@ -467,6 +475,11 @@ const std::vector<OptionDef>& Table() {
         {"prompts", "DIR", kAssist,
          "folder of preset prompts, one .md or .txt file each: the file name is the button, a leading number sets the order (empty: prompts next to CameraVFX.exe)",
          Text(&Options::prompts)},
+        {"ocr", kNoneArg, kAssist,
+         "read each screenshot with the OXR service and give Claude the Markdown, saved next to the screenshot, instead of the picture (only in a build with OCR)",
+         Switch(&Options::ocr)},
+        {"ocr-url", "URL", kAssist, "base URL of the OXR service, plain http", Text(&Options::ocrUrl)},
+        {"ocr-timeout", "SEC", kAssist, "longest wait for the OXR service to read one screenshot", Number(&Options::ocrTimeoutSec, 1, 600)},
 
         {"ui", "auto|tui|plain", kLogging, "terminal dashboard or plain log lines (auto: the dashboard on an interactive console)",
          Choice(&Options::ui, std::vector<std::pair<const char*, UiMode>>{{"auto", UiMode::Auto}, {"tui", UiMode::Tui}, {"plain", UiMode::Plain}})},
@@ -483,7 +496,7 @@ const std::vector<OptionDef>& Table() {
         {"warmup", "SEC", kLogging, "reset the statistics once after SEC seconds", Number(&Options::warmupSec, 0, 3600)},
         {"duration", "SEC", kLogging, "run for SEC seconds, then exit (0: until esc)", Number(&Options::durationSec, 0, kMaxSeconds)},
         {"key-script", "SEC:STEP,...", kLogging,
-         "SEC seconds after the start press a key (esc, m, c, h, tab, enter, 0-9), run an action (print-stats, reset-stats, save) or set a popup setting, "
+         "SEC seconds after the start press a key (esc, m, c, h, a, tab, enter, 0-9), run an action (print-stats, reset-stats, save) or set a popup setting, "
          "e.g. 10:fg-quality=medium,20:format=nv12,30:esc",
          KeyScriptCodec()},
         {"csv", "FILE", kLogging, "per-output-frame timing log", Text(&Options::csv)},
@@ -602,12 +615,15 @@ std::optional<std::string> LineKey(std::string_view line) {
     return NormKey(s.substr(0, eq));
 }
 
+// A value in quotes is what is between them. One that only starts with a quoted piece, a command line such as
+// "C:\Program Files\app.exe" --switch, is taken as it is written.
 std::optional<std::string> LineValue(std::string_view line) {
     std::string_view v = Trim(line.substr(line.find('=') + 1));
     if (!v.empty() && (v[0] == '"' || v[0] == '\'')) {
         const size_t close = v.find(v[0], 1);
         if (close == std::string_view::npos) return std::nullopt;
-        return std::string(v.substr(1, close - 1));
+        const std::string_view rest = Trim(v.substr(close + 1));
+        if (rest.empty() || rest[0] == '#' || rest[0] == ';') return std::string(v.substr(1, close - 1));
     }
     for (size_t i = 1; i < v.size(); i++)
         if ((v[i] == '#' || v[i] == ';') && (v[i - 1] == ' ' || v[i - 1] == '\t')) return std::string(Trim(v.substr(0, i)));
@@ -639,7 +655,11 @@ int ApplyConfigText(const std::string& text, const std::string& fileName, Target
 std::string IniValue(const OptionDef& d, const Options& o) {
     const std::string v = d.codec.get(o);
     const bool quote = !v.empty() && (v.find_first_of("#;=\"'") != std::string::npos || v.front() == ' ' || v.back() == ' ');
-    return quote ? "\"" + v + "\"" : v;
+    if (!quote) return v;
+    const bool hasDouble = v.find('"') != std::string::npos, hasSingle = v.find('\'') != std::string::npos;
+    if (hasDouble && hasSingle) return v;
+    const char mark = hasDouble ? '\'' : '"';
+    return mark + v + mark;
 }
 
 std::string IniLine(const OptionDef& d, const Options& o) { return std::string(d.name) + " = " + IniValue(d, o); }

@@ -14,6 +14,9 @@
 #include "agent/claude_session.h"
 #include "agent/presets.h"
 #endif
+#if CAMERAVFX_OCR
+#include "ocr/ocr_service.h"
+#endif
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -44,13 +47,23 @@ private:
 #if CAMERAVFX_OVERLAY
     struct SavedShot {
         std::filesystem::path path;
-        int preset = UiAction::kSaveOnly;
         bool saved = false;
     };
     struct SavedShots {
         std::mutex m;
         std::deque<SavedShot> shots;
     };
+    // What the user did with screenshots, oldest first. Pictures are written on other threads and finish in any
+    // order; a step is carried out only once everything before it is, so held shots and the question that takes
+    // them stay in the order they were made.
+    struct ShotStep {
+        enum class Kind { Shot, AskHeld, DropHeld };
+        Kind kind = Kind::Shot;
+        std::filesystem::path path;
+        int preset = UiAction::kSaveOnly;
+        std::optional<bool> saved;
+    };
+    static constexpr int kMaxHeldShots = 9;
 #endif
     struct MeasuredLatency {
         std::string metric;
@@ -77,11 +90,18 @@ private:
     void HandleUiAction(const UiAction& action, int64_t now);
     void TakeScreenshot(const RECT& windowRect, int preset, int64_t now);
     void HandleSavedShots(int64_t now);
+    void FinishShotStep(const ShotStep& step, int64_t now);
+    int HeldCount() const;
 #endif
 #if CAMERAVFX_AGENT
-    void AskClaude(int preset, const std::filesystem::path& image);
-    void BeginNextAnswer();
-    void HandleAgentEvents();
+    void AskClaude(int preset, std::vector<std::filesystem::path> images, int64_t now);
+    void BeginNextAnswer(int64_t now);
+    void HandleAgentEvents(int64_t now);
+    void SetActivity(std::string activity, int64_t now);
+    void ShowActivity(int64_t now);
+#endif
+#if CAMERAVFX_OCR
+    void ShowOcrState(int64_t now);
 #endif
 
     void HandleKeys();
@@ -130,14 +150,26 @@ private:
     bool guiOn_ = false;
     std::filesystem::path screenshotDir_;
     std::shared_ptr<SavedShots> savedShots_ = std::make_shared<SavedShots>();
+    std::deque<ShotStep> shotSteps_;
+    std::vector<std::filesystem::path> heldShots_;
     uint64_t shotsSaved_ = 0;
+#endif
+#if CAMERAVFX_OCR
+    std::unique_ptr<OcrService> ocr_;
+    OcrState ocrShown_ = OcrState::Unknown;
 #endif
 #if CAMERAVFX_AGENT
     std::unique_ptr<ClaudeSession> agent_;
     std::vector<Preset> presets_;
+    std::string messageTemplate_;
     std::deque<std::string> waitingAnswers_;
     bool answering_ = false;
     bool answerHasText_ = false;
+    std::string activity_;
+    int64_t answerStart_ = 0;
+    int activitySec_ = 0;
+    bool activityShown_ = false;
+    int thinkingTokens_ = 0;
 #endif
 
     bool fgLoading_ = false, srLoading_ = false;

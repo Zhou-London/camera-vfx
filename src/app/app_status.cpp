@@ -245,6 +245,9 @@ void App::PublishStatus(int64_t now) {
 #if CAMERAVFX_AGENT
     if (guiOn_ && !presets_.empty()) s.assistant = !agent_ ? "未启动" : answering_ ? "回答中…" : "空闲";
 #endif
+#if CAMERAVFX_OCR
+    if (ocr_) s.ocr = ocr_->State() == OcrState::Ready ? "已连上" : ocr_->State() == OcrState::Unreachable ? "没有连上" : "检测中…";
+#endif
     if (now < noticeUntil_) s.notice = notice_;
     if (loading) {
         s.loading = loading->label;

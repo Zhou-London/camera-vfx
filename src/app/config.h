@@ -1,6 +1,7 @@
 #pragma once
 #include "util/common.h"
 #include "capture/video_format.h"
+#include "gfx/device.h"
 #include "pacing/pace_mode.h"
 #include <optional>
 #include <string>
@@ -62,6 +63,7 @@ struct Options {
     double snap = 0.06;
     int passthroughSync = 1;
     bool windowed = false;
+    GpuSelector gpu;
     int monitor = 0;
 
     UiMode ui = UiMode::Auto;
@@ -84,6 +86,9 @@ struct Options {
     bool agent = true;
     std::string agentCommand = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto";
     std::string prompts;
+    bool ocr = true;
+    std::string ocrUrl = "http://127.0.0.1:8000/v1";
+    double ocrTimeoutSec = 30;
 
     bool list = false;
     bool selftest = false;

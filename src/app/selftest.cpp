@@ -320,7 +320,7 @@ bool BenchmarkChains(Device& dev, SyntheticSource& synth, const CaptureMode& mod
 
 bool RunSelfTest(const Options& o) {
     Device dev;
-    dev.Create(o.d3dDebug);
+    if (!dev.Create(o.d3dDebug, o.gpu)) return false;
 #if CAMERAVFX_VFX
     SyntheticSource synth;
     synth.Init(dev);

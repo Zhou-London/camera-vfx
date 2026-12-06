@@ -85,15 +85,18 @@ bool Presenter::Init(Device& dev, const PresenterOptions& opt, HINSTANCE inst) {
 }
 
 bool Presenter::PickOutput(int monitorIndex, bool wantHdr, RECT& desktop) {
-    ComPtr<IDXGIOutput> out;
-    if (FAILED(dev_->Adapter()->EnumOutputs(monitorIndex, &out))) {
-        LOGW("display output %d not found on the adapter; using output 0", monitorIndex);
-        if (FAILED(dev_->Adapter()->EnumOutputs(0, &out))) {
-            LOGE("no display output on the adapter");
-            return false;
-        }
+    const std::vector<DisplayOutput> displays = dev_->Displays();
+    if (displays.empty()) {
+        LOGE("no display is connected to any GPU");
+        return false;
     }
-    HR_CHECK(out.As(&output_));
+    size_t index = (size_t)monitorIndex;
+    if (index >= displays.size()) {
+        LOGW("monitor = %d: there are only %zu display(s) (--list shows them); using display 0", monitorIndex, displays.size());
+        index = 0;
+    }
+    const DisplayOutput& display = displays[index];
+    output_ = display.output;
     DXGI_OUTPUT_DESC1 od{};
     output_->GetDesc1(&od);
     desktop = od.DesktopCoordinates;
@@ -101,11 +104,13 @@ bool Presenter::PickOutput(int monitorIndex, bool wantHdr, RECT& desktop) {
     hdr_ = wantHdr && displayHdr;
     if (wantHdr && !displayHdr)
         LOGW("HDR output requested but Windows HDR is OFF on this display: using an SDR swap chain and tone-mapping the HDR10 result for preview. Turn on 'Use HDR' in Windows display settings for real HDR.");
-    LOGI("display: %s %ldx%ld, max luminance %.0f nits, HDR %s", WideToUtf8(od.DeviceName).c_str(), desktop.right - desktop.left,
-         desktop.bottom - desktop.top, od.MaxLuminance, displayHdr ? "on" : "off");
-    DEVMODEW dm{};
-    dm.dmSize = sizeof(dm);
-    if (EnumDisplaySettingsW(od.DeviceName, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1) refreshHz_ = dm.dmDisplayFrequency;
+    LOGI("display: [%zu] %s %ldx%ld on %s, max luminance %.0f nits, HDR %s", index, WideToUtf8(od.DeviceName).c_str(), desktop.right - desktop.left,
+         desktop.bottom - desktop.top, display.gpuName.c_str(), od.MaxLuminance, displayHdr ? "on" : "off");
+    if (!display.onRenderGpu)
+        LOGW("this display is connected to %s, the picture is rendered on %s: Windows hands every frame from one GPU to the other. "
+             "Connect the display to %s for the lowest latency.",
+             display.gpuName.c_str(), dev_->GpuName().c_str(), dev_->GpuName().c_str());
+    if (const std::optional<double> hz = DisplayRefreshHz(od)) refreshHz_ = *hz;
     return true;
 }
 

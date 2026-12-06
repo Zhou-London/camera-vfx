@@ -31,23 +31,113 @@ ComPtr<ID3DBlob> Compile(const char* src, const char* entry, const char* target,
     return code;
 }
 
-ComPtr<IDXGIAdapter4> HighPerformanceAdapter(IDXGIFactory6* factory) {
+struct Gpu {
     ComPtr<IDXGIAdapter4> adapter;
-    for (UINT i = 0; factory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter)) != DXGI_ERROR_NOT_FOUND; i++) {
-        DXGI_ADAPTER_DESC3 desc{};
-        adapter->GetDesc3(&desc);
-        if (desc.Flags & DXGI_ADAPTER_FLAG3_SOFTWARE) continue;
-        LOGI("GPU: %s (VRAM %llu MB)", WideToUtf8(desc.Description).c_str(), (unsigned long long)(desc.DedicatedVideoMemory >> 20));
-        return adapter;
+    DXGI_ADAPTER_DESC3 desc{};
+    std::string Name() const { return WideToUtf8(desc.Description); }
+    unsigned long long VramMb() const { return (unsigned long long)(desc.DedicatedVideoMemory >> 20); }
+};
+
+// Fastest first, so index 0 is what gpu = auto takes.
+std::vector<Gpu> HardwareGpus(IDXGIFactory6* factory) {
+    std::vector<Gpu> gpus;
+    ComPtr<IDXGIAdapter4> adapter;
+    for (UINT i = 0; SUCCEEDED(factory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter))); i++) {
+        Gpu gpu{adapter};
+        adapter->GetDesc3(&gpu.desc);
+        if (!(gpu.desc.Flags & DXGI_ADAPTER_FLAG3_SOFTWARE)) gpus.push_back(gpu);
     }
-    throw std::runtime_error("no hardware GPU adapter");
+    return gpus;
+}
+
+std::optional<size_t> FindGpu(const std::vector<Gpu>& gpus, const GpuSelector& selector) {
+    if (const int* index = std::get_if<int>(&selector)) return (size_t)*index < gpus.size() ? std::optional<size_t>(*index) : std::nullopt;
+    if (const std::wstring* namePart = std::get_if<std::wstring>(&selector)) {
+        for (size_t i = 0; i < gpus.size(); i++)
+            if (ContainsIgnoreCase(gpus[i].desc.Description, *namePart)) return i;
+        return std::nullopt;
+    }
+    return gpus.empty() ? std::nullopt : std::optional<size_t>(0);
+}
+
+std::string SelectorText(const GpuSelector& selector) {
+    if (const int* index = std::get_if<int>(&selector)) return std::to_string(*index);
+    if (const std::wstring* namePart = std::get_if<std::wstring>(&selector)) return WideToUtf8(namePart->c_str());
+    return "auto";
+}
+
+bool SameLuid(const LUID& a, const LUID& b) { return a.LowPart == b.LowPart && a.HighPart == b.HighPart; }
+
+void AppendOutputs(IDXGIAdapter* adapter, const std::string& gpuName, bool onRenderGpu, std::vector<DisplayOutput>& displays) {
+    ComPtr<IDXGIOutput> output;
+    for (UINT i = 0; SUCCEEDED(adapter->EnumOutputs(i, &output)); i++) {
+        DisplayOutput display{nullptr, gpuName, onRenderGpu};
+        if (SUCCEEDED(output.As(&display.output))) displays.push_back(display);
+    }
+}
+
+// The render GPU's own displays come first: they are the ones it can flip to directly.
+std::vector<DisplayOutput> DisplaysFor(IDXGIFactory6* factory, IDXGIAdapter4* renderGpu) {
+    DXGI_ADAPTER_DESC3 render{};
+    renderGpu->GetDesc3(&render);
+    std::vector<DisplayOutput> displays;
+    AppendOutputs(renderGpu, WideToUtf8(render.Description), true, displays);
+    ComPtr<IDXGIAdapter1> other;
+    for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, &other)); i++) {
+        DXGI_ADAPTER_DESC1 desc{};
+        other->GetDesc1(&desc);
+        if (!SameLuid(desc.AdapterLuid, render.AdapterLuid)) AppendOutputs(other.Get(), WideToUtf8(desc.Description), false, displays);
+    }
+    return displays;
 }
 
 }
 
-void Device::Create(bool debug) {
+std::optional<double> DisplayRefreshHz(const DXGI_OUTPUT_DESC1& output) {
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    if (!EnumDisplaySettingsW(output.DeviceName, ENUM_CURRENT_SETTINGS, &mode) || mode.dmDisplayFrequency <= 1) return std::nullopt;
+    return (double)mode.dmDisplayFrequency;
+}
+
+void Device::List(const GpuSelector& selector) {
+    ComPtr<IDXGIFactory6> factory;
+    HR_CHECK(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
+    const std::vector<Gpu> gpus = HardwareGpus(factory.Get());
+    const std::optional<size_t> used = FindGpu(gpus, selector);
+    for (size_t i = 0; i < gpus.size(); i++)
+        LOGI("GPU [%zu] %s (VRAM %llu MB)%s", i, gpus[i].Name().c_str(), gpus[i].VramMb(), used == i ? "  <- renders (gpu option)" : "");
+    if (!used) {
+        LOGW("gpu = %s matches none of the %zu GPU(s) above", SelectorText(selector).c_str(), gpus.size());
+        return;
+    }
+    const std::vector<DisplayOutput> displays = DisplaysFor(factory.Get(), gpus[*used].adapter.Get());
+    for (size_t i = 0; i < displays.size(); i++) {
+        DXGI_OUTPUT_DESC1 od{};
+        displays[i].output->GetDesc1(&od);
+        const RECT& r = od.DesktopCoordinates;
+        LOGI("display [%zu] %s %ldx%ld @ %.0f Hz on %s", i, WideToUtf8(od.DeviceName).c_str(), r.right - r.left, r.bottom - r.top,
+             DisplayRefreshHz(od).value_or(0), displays[i].gpuName.c_str());
+    }
+}
+
+std::vector<DisplayOutput> Device::Displays() const { return DisplaysFor(factory_.Get(), adapter_.Get()); }
+
+bool Device::Create(bool debug, const GpuSelector& selector) {
     HR_CHECK(CreateDXGIFactory2(debug ? DXGI_CREATE_FACTORY_DEBUG : 0, IID_PPV_ARGS(&factory_)));
-    adapter_ = HighPerformanceAdapter(factory_.Get());
+    const std::vector<Gpu> gpus = HardwareGpus(factory_.Get());
+    const std::optional<size_t> index = FindGpu(gpus, selector);
+    if (!index) {
+        if (gpus.empty()) LOGE("no hardware GPU");
+        else LOGE("gpu = %s matches none of the %zu GPU(s); --list shows them", SelectorText(selector).c_str(), gpus.size());
+        return false;
+    }
+    const Gpu& gpu = gpus[*index];
+    adapter_ = gpu.adapter;
+    gpuName_ = gpu.Name();
+    gpuVendorId_ = gpu.desc.VendorId;
+    if (gpus.size() > 1) LOGI("GPU: %s (VRAM %llu MB), [%zu] of %zu GPUs (gpu = %s)", gpuName_.c_str(), gpu.VramMb(), *index, gpus.size(), SelectorText(selector).c_str());
+    else LOGI("GPU: %s (VRAM %llu MB)", gpuName_.c_str(), gpu.VramMb());
 
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     if (debug) flags |= D3D11_CREATE_DEVICE_DEBUG;
@@ -84,6 +174,7 @@ void Device::Create(bool debug) {
 
     const ComPtr<ID3DBlob> vs = Compile(kFullscreenVS, "main", "vs_5_0", "fullscreen_vs", nullptr);
     HR_CHECK(dev_->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &fullscreenVs_));
+    return true;
 }
 
 ComPtr<ID3D11ComputeShader> Device::CompileCS(const char* src, const char* entry, const char* name) {

@@ -1,12 +1,11 @@
 #include "claude_session.h"
-#include "image_payload.h"
 #include "json.h"
-#include <objbase.h>
+#include "presets.h"
+#include <format>
 
 namespace cameravfx {
 
 namespace {
-constexpr unsigned kMaxImageEdge = 1568;
 constexpr DWORD kPipeBytes = 1 << 16;
 constexpr DWORD kExitWaitMs = 1500;
 constexpr size_t kLoggedLineBytes = 300;
@@ -16,24 +15,15 @@ void CloseAndClear(HANDLE& h) {
     h = nullptr;
 }
 
-std::string UserLine(const std::string& prompt, const std::filesystem::path& image) {
-    std::string content;
-    std::string text = prompt;
-    if (!image.empty()) {
-        if (const std::optional<std::string> jpeg = EncodeJpegBase64(image, kMaxImageEdge))
-            content = R"({"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":")" + *jpeg + R"("}},)";
-        else LOGW("agent: cannot encode %s; sending its path only", WideToUtf8(image.c_str()).c_str());
-        text += "\n\n（截图文件：" + WideToUtf8(image.c_str()) + "）";
-    }
-    content += R"({"type":"text","text":)" + JsonQuote(text) + "}";
-    return R"({"type":"user","message":{"role":"user","content":[)" + content + R"(]},"parent_tool_use_id":null})" + "\n";
-}
-
 std::string FailureText(const Json& result) {
     std::string text = result["result"].Str();
     for (const Json& error : result["errors"].Items()) text += (text.empty() ? "" : "\n") + error.Str();
     return text.empty() ? result["subtype"].Str() : text;
 }
+}
+
+std::string UserMessageLine(const std::string& text) {
+    return R"({"type":"user","message":{"role":"user","content":[{"type":"text","text":)" + JsonQuote(text) + R"(}]},"parent_tool_use_id":null})" + "\n";
 }
 
 ClaudeSession::ClaudeSession(AgentOptions options) : options_(std::move(options)) {
@@ -49,10 +39,10 @@ ClaudeSession::~ClaudeSession() {
     worker_.join();
 }
 
-void ClaudeSession::Ask(std::string prompt, std::filesystem::path image) {
+void ClaudeSession::Ask(std::string prompt, std::vector<std::filesystem::path> images) {
     {
         std::lock_guard<std::mutex> lk(m_);
-        requests_.push_back({std::move(prompt), std::move(image)});
+        requests_.push_back({std::move(prompt), std::move(images)});
     }
     wake_.notify_all();
 }
@@ -88,7 +78,6 @@ void ClaudeSession::EndTurn() {
 
 void ClaudeSession::Work() {
     SetThreadDescription(GetCurrentThread(), L"CameraVFX agent");
-    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     for (;;) {
         Request request;
         bool alive = false;
@@ -117,10 +106,41 @@ void ClaudeSession::Work() {
                 continue;
             }
         }
-        const std::string line = UserLine(request.prompt, request.image);
+        // Claude is not shown the screenshots: the message, in the words of the caller's template, names the
+        // files to read. Those are the screenshots themselves, or what prepare made of them.
+        const size_t count = request.images.size();
+        std::string message = request.prompt;
+        if (count) {
+            if (options_.messageTemplate.empty()) {
+                Push({AgentEvent::Kind::Failed, "没有消息模板，无法告诉 Claude 去读哪些文件"});
+                continue;
+            }
+            std::vector<std::filesystem::path> files = request.images;
+            if (options_.prepare) {
+                Push({AgentEvent::Kind::Reading, {}, 0, 0, (int)count});
+                std::vector<ShotFile> prepared = options_.prepare(request.images);
+                {
+                    std::lock_guard<std::mutex> lk(m_);
+                    if (quit_ || reset_) continue;
+                }
+                prepared.resize(count, ShotFile{{}, "没有读取结果"});
+                files.clear();
+                for (size_t i = 0; i < count; i++)
+                    if (prepared[i].error.empty()) files.push_back(std::move(prepared[i].file));
+                if (files.empty()) {
+                    Push({AgentEvent::Kind::Failed, count > 1 ? std::format("{} 张截图都没有读出内容：{}", count, prepared.front().error) : prepared.front().error});
+                    continue;
+                }
+                for (size_t i = 0; i < count; i++)
+                    if (!prepared[i].error.empty()) Push({AgentEvent::Kind::Skipped, std::format("第 {} 张：{}", i + 1, prepared[i].error)});
+            }
+            message = FillMessage(options_.messageTemplate, request.prompt, files);
+        }
+        const std::string line = UserMessageLine(message);
         {
             std::lock_guard<std::mutex> lk(m_);
             busy_ = true;
+            events_.push_back({AgentEvent::Kind::Asked});
         }
         if (!Write(line)) {
             Push({AgentEvent::Kind::Failed, "无法把请求写给 Claude Code"});
@@ -128,7 +148,6 @@ void ClaudeSession::Work() {
         }
     }
     Shutdown();
-    if (SUCCEEDED(com)) CoUninitialize();
 }
 
 bool ClaudeSession::Launch() {
@@ -242,12 +261,14 @@ void ClaudeSession::HandleLine(std::string_view line) {
         LOGI("agent: session %s, model %s, permission mode %s", m["session_id"].Str().c_str(), m["model"].Str().c_str(),
              m["permissionMode"].Str().c_str());
         Push({AgentEvent::Kind::Started, m["model"].Str()});
+    } else if (type == "system" && m["subtype"].Str() == "thinking_tokens") {
+        Push({AgentEvent::Kind::Thinking, {}, 0, 0, 0, (int)m["estimated_tokens_delta"].Num()});
     } else if (type == "assistant") {
         for (const Json& block : m["message"]["content"].Items()) {
             const std::string& kind = block["type"].Str();
             if (kind == "text" && !block["text"].Str().empty()) Push({AgentEvent::Kind::Text, block["text"].Str()});
             else if (kind == "tool_use") Push({AgentEvent::Kind::ToolUse, block["name"].Str()});
-            else if (kind == "thinking") Push({AgentEvent::Kind::Thinking, {}});
+            else if (kind == "thinking") Push({AgentEvent::Kind::Thought, {}});
         }
     } else if (type == "result") {
         const bool ok = m["subtype"].Str() == "success" && !m["is_error"].Bool();

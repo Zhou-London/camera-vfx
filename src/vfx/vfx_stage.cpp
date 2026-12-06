@@ -20,6 +20,11 @@ bool VfxStage::Setup(const StageContext& context) {
         outputSize_ = {fit.width & ~1u, fit.height & ~1u};
     }
     if (!Enabled()) return true;
+    if (context.dev.GpuVendorId() != kNvidiaVendorId) {
+        LOGE("fg, sr and hdr run only on an NVIDIA RTX GPU, but the picture is rendered on %s; select the NVIDIA GPU with --gpu (see --list) or turn them off",
+             context.dev.GpuName().c_str());
+        return false;
+    }
     if (opt_.sr && SrQualityNeedsSameSize(opt_.srQuality) && (outputSize_.width != src.width || outputSize_.height != src.height)) {
         LOGE("sr-quality %s works only without upscaling (output %ux%u != source %ux%u); use low..ultra, hb-*, streaming-* or --out %ux%u",
              SrQualityName(opt_.srQuality), outputSize_.width, outputSize_.height, src.width, src.height, src.width, src.height);

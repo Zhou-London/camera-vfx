@@ -26,13 +26,14 @@
     },
     {
       "name": "office",
-      "displayName": "Office: on-picture controls, screenshots and Claude, no VFX",
+      "displayName": "Office: on-picture controls, screenshots read by OCR and Claude, no VFX",
       "inherits": "default",
       "binaryDir": "${sourceDir}/build-office",
       "cacheVariables": {
         "CAMERAVFX_VFX": "OFF",
         "CAMERAVFX_OVERLAY": "ON",
-        "CAMERAVFX_AGENT": "ON"
+        "CAMERAVFX_AGENT": "ON",
+        "CAMERAVFX_OCR": "ON"
       }
     }
   ],

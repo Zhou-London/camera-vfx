@@ -49,6 +49,7 @@ struct PipelineOptions {
     std::optional<uint32_t> repeatMaxTile = 16;
 
     bool windowed = false;
+    GpuSelector gpu;
     int monitor = 0;
     bool hdrOutput = false;
     double sdrWhiteNits = 203;

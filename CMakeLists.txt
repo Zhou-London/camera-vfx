@@ -28,9 +28,15 @@ if(CAMERAVFX_AGENT AND NOT CAMERAVFX_OVERLAY)
   message(STATUS "CAMERAVFX_AGENT needs CAMERAVFX_OVERLAY: building without the agent")
   set(CAMERAVFX_AGENT OFF)
 endif()
+option(CAMERAVFX_OCR "Read screenshots with the OXR service and give Claude the text instead of the picture (needs CAMERAVFX_AGENT)" OFF)
+if(CAMERAVFX_OCR AND NOT CAMERAVFX_AGENT)
+  message(STATUS "CAMERAVFX_OCR needs CAMERAVFX_AGENT: building without OCR")
+  set(CAMERAVFX_OCR OFF)
+endif()
 
 set(cameravfxDefinitions _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
-    CAMERAVFX_VFX=$<BOOL:${CAMERAVFX_VFX}> CAMERAVFX_TUI=$<BOOL:${CAMERAVFX_TUI}> CAMERAVFX_OVERLAY=$<BOOL:${CAMERAVFX_OVERLAY}> CAMERAVFX_AGENT=$<BOOL:${CAMERAVFX_AGENT}>)
+    CAMERAVFX_VFX=$<BOOL:${CAMERAVFX_VFX}> CAMERAVFX_TUI=$<BOOL:${CAMERAVFX_TUI}> CAMERAVFX_OVERLAY=$<BOOL:${CAMERAVFX_OVERLAY}> CAMERAVFX_AGENT=$<BOOL:${CAMERAVFX_AGENT}>
+    CAMERAVFX_OCR=$<BOOL:${CAMERAVFX_OCR}>)
 
 # Modules, lowest first. A module sees only what it links:
 #   util  logging, clocks, statistics
@@ -39,9 +45,13 @@ set(cameravfxDefinitions _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE NOMINMAX WIN32
 #   model status, settings and per-frame samples as plain data (header only): what every front end shows and sends
 #   ui    terminal dashboard over the model; knows neither core's pipeline nor vfx
 #   gui   controls drawn over the picture (Direct2D in software); produces overlay frames, knows no pipeline
-#   agent Claude Code as a child process (stream-json), preset prompts; knows no pipeline and no UI
+#   agent Claude Code as a child process (stream-json), preset prompts and message templates; knows no pipeline and no UI
+#   ocr   screenshot -> Markdown through the OXR service: its HTTP client (httplib, nlohmann json) and the part
+#         that saves the text and watches the service; knows no pipeline, no UI, no agent
 # gui and agent are optional (CAMERAVFX_OVERLAY, CAMERAVFX_AGENT): switched off, they are not built and core
 # compiles without the overlay texture, the mouse events and the frozen-frame screenshot.
+# ocr is optional and off by default (CAMERAVFX_OCR, the office preset turns it on): switched off, it is not
+# built and Claude gets the screenshot itself.
 # ui is optional (CAMERAVFX_TUI): switched off, FTXUI is not built and the program logs plain lines.
 # vfx is optional too (CAMERAVFX_VFX): switched off, only its table of quality names is built, VfxStage is an
 # inert stand-in and the NVIDIA runtime is neither copied nor installed.
@@ -130,13 +140,25 @@ endif()
 if(CAMERAVFX_AGENT)
   add_library(cameravfx_agent STATIC
     src/agent/claude_session.cpp
-    src/agent/image_payload.cpp
     src/agent/json.cpp
     src/agent/presets.cpp
   )
   target_include_directories(cameravfx_agent PUBLIC src)
-  target_link_libraries(cameravfx_agent PUBLIC cameravfx_util PRIVATE windowscodecs ole32 oleaut32)
+  target_link_libraries(cameravfx_agent PUBLIC cameravfx_util)
   target_link_libraries(cameravfx_app PUBLIC cameravfx_agent)
+endif()
+
+if(CAMERAVFX_OCR)
+  add_library(cameravfx_ocr STATIC
+    src/ocr/client.cpp
+    src/ocr/ocr_service.cpp
+    src/ocr/response_parser.cpp
+  )
+  target_include_directories(cameravfx_ocr PUBLIC src)
+  target_include_directories(cameravfx_ocr SYSTEM PRIVATE third_party)
+  target_compile_options(cameravfx_ocr PRIVATE /bigobj)
+  target_link_libraries(cameravfx_ocr PUBLIC cameravfx_util PRIVATE ws2_32)
+  target_link_libraries(cameravfx_app PUBLIC cameravfx_ocr)
 endif()
 
 add_executable(CameraVFX src/app/main.cpp)
@@ -151,8 +173,15 @@ foreach(config IN LISTS builtConfigs)
   if(NOT EXISTS "${PROJECT_BINARY_DIR}/${config}/CameraVFX.ini")
     file(COPY "${PROJECT_SOURCE_DIR}/CameraVFX.ini" DESTINATION "${PROJECT_BINARY_DIR}/${config}")
   endif()
-  if(CAMERAVFX_AGENT AND NOT EXISTS "${PROJECT_BINARY_DIR}/${config}/prompts")
-    file(COPY "${PROJECT_SOURCE_DIR}/prompts" DESTINATION "${PROJECT_BINARY_DIR}/${config}")
+  # The prompts next to the exe are the user's to edit: a file is copied only where there is none of that name.
+  if(CAMERAVFX_AGENT)
+    file(GLOB promptFiles "${PROJECT_SOURCE_DIR}/prompts/*")
+    foreach(promptFile IN LISTS promptFiles)
+      cmake_path(GET promptFile FILENAME promptName)
+      if(NOT EXISTS "${PROJECT_BINARY_DIR}/${config}/prompts/${promptName}")
+        file(COPY "${promptFile}" DESTINATION "${PROJECT_BINARY_DIR}/${config}/prompts")
+      endif()
+    endforeach()
   endif()
 endforeach()
 
@@ -215,6 +244,20 @@ if(CAMERAVFX_AGENT)
   add_executable(agent_test tests/agent_test.cpp)
   target_link_libraries(agent_test PRIVATE cameravfx_agent)
   add_test(NAME agent_test COMMAND agent_test)
+endif()
+
+if(CAMERAVFX_OCR)
+  add_executable(ocr_test tests/ocr_test.cpp)
+  target_link_libraries(ocr_test PRIVATE cameravfx_ocr)
+  add_test(NAME ocr_test COMMAND ocr_test)
+  # The client against an in-process stand-in for the service, which is an httplib server.
+  add_executable(ocr_client_test tests/ocr_client_test.cpp)
+  target_include_directories(ocr_client_test SYSTEM PRIVATE third_party)
+  target_compile_options(ocr_client_test PRIVATE /bigobj)
+  target_link_libraries(ocr_client_test PRIVATE cameravfx_ocr ws2_32)
+  add_test(NAME ocr_client_test COMMAND ocr_client_test)
+  add_executable(ocr_cli tests/ocr_cli.cpp)
+  target_link_libraries(ocr_cli PRIVATE cameravfx_ocr)
 endif()
 
 if(CAMERAVFX_TUI)

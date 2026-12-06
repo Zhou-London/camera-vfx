@@ -58,8 +58,8 @@ bool Point(const std::string& arg, int& x, int& y) { return sscanf(arg.c_str(), 
 
 int Usage() {
     fprintf(stderr, "usage: overlay_demo OUT.png STEP...\n"
-                    "  steps, applied in order to a 1920x1080 overlay: move:X,Y  click:X,Y  down:X,Y  up:X,Y  key:c|h|tab|esc|enter|0-9\n"
-                    "         pad:capture|panel|hide|accept|back|up|down|left|right  answer:TITLE=MARKDOWN  toast:TEXT\n");
+                    "  steps, applied in order to a 1920x1080 overlay: move:X,Y  click:X,Y  down:X,Y  up:X,Y  key:c|h|tab|esc|enter|a|0-9\n"
+                    "         pad:capture|panel|hide|accept|back|up|down|left|right  answer:TITLE=MARKDOWN  toast:TEXT  held:COUNT\n");
     return 2;
 }
 
@@ -102,6 +102,8 @@ int wmain(int argc, wchar_t** argv) {
                 ui.FinishAnswer("完成 · 1.2 s · $0.012", false);
             } else if (verb == "toast") {
                 ui.Toast(arg, now);
+            } else if (verb == "held") {
+                ui.SetHeld(atoi(arg.c_str()));
             } else {
                 fprintf(stderr, "unknown step %s\n", step.c_str());
                 rc = Usage();

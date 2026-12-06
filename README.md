@@ -56,7 +56,7 @@ build\Release\CameraVFX.exe
 | 预设 | 用途 | 有 | 没有 | 输出 |
 |---|---|---|---|---|
 | `game` | 打游戏 | 补帧 / 超分 / HDR、终端表盘（延迟版面） | 画面控件、截图、Claude | `build-game\Release\CameraVFX.exe` |
-| `office` | 办公 | 画面控件、截图、Claude、终端表盘（状态版面） | 补帧 / 超分 / HDR（不需要 NVIDIA 运行时） | `build-office\Release\CameraVFX.exe` |
+| `office` | 办公 | 画面控件、截图、OCR、Claude、终端表盘（状态版面） | 补帧 / 超分 / HDR（不需要 NVIDIA 运行时） | `build-office\Release\CameraVFX.exe` |
 
 ```powershell
 cmake --preset game
@@ -65,7 +65,7 @@ cmake --preset office
 cmake --build --preset office
 ```
 
-对应四个 CMake 开关，可以自行组合：`CAMERAVFX_VFX`、`CAMERAVFX_TUI`（关掉后只有纯文本日志）、`CAMERAVFX_OVERLAY`、`CAMERAVFX_AGENT`（后者依赖 `CAMERAVFX_OVERLAY`）。没有 VFX 的版本仍然认识 `fg`、`sr`、`hdr` 这些选项，只是启动时提示一句并忽略，所以两个版本可以共用同一份 ini。
+对应五个 CMake 开关，可以自行组合：`CAMERAVFX_VFX`、`CAMERAVFX_TUI`（关掉后只有纯文本日志）、`CAMERAVFX_OVERLAY`、`CAMERAVFX_AGENT`（依赖 `CAMERAVFX_OVERLAY`）、`CAMERAVFX_OCR`（依赖 `CAMERAVFX_AGENT`，默认关，只有 `office` 预设打开）。没有 VFX 的版本仍然认识 `fg`、`sr`、`hdr` 这些选项，只是启动时提示一句并忽略；没有 OCR 的版本同样认识 `ocr` 系列选项并忽略。所以各个版本可以共用同一份 ini。
 
 ## 安装 / 换机器
 
@@ -107,7 +107,9 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 | `audio-in` / `audio-out` | 名字片段（采集卡自己的音频 / 系统默认输出） | 音频设备 |
 | `audio-volume` | `0..200`（`100`） | 音量 |
 | `mode` | `auto` `vrr` `fixed` `passthrough`（`auto`） | 出帧方式；`auto` 探测显示器是否 VRR |
-| `monitor` | 序号（`0`） | 输出到哪个显示器 |
+| `gpu` | `auto`、名字片段或序号（`auto`） | 用哪块显卡渲染和跑补帧 / 超分 / HDR，见 `--list`；`auto` 取性能最高的那块。显示器可以接在另一块显卡上 |
+| `monitor` | 序号（`0`） | 输出到哪个显示器，见 `--list`：先排所选显卡自己接的显示器，再排其他显卡接的 |
+| `agent-command` | 命令行（`claude -p …`，见"截图与 Claude"） | 启动 Claude Code 子进程的命令 |
 | `ui` | `auto` `tui` `plain`（`auto`） | 终端表盘或纯文本日志；不是交互式控制台（输出被重定向）时 `tui` 也用纯文本 |
 | `log` | `auto` `off` 或文件路径（`auto`） | 日志文件；`auto` 每次运行写到 exe 旁边的 `logs\CameraVFX-日期-时间.log`，只保留最新 30 个 |
 | `report` | 秒数（`2`） | 状态行间隔：纯文本模式打印到控制台，表盘模式只写进日志文件；`0` = 只在退出时 |
@@ -116,7 +118,15 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 
 * `--print-config`：打印最终生效的全部设置，格式可直接写进 ini。
 * `--help`：全部选项、取值范围和默认值；设置弹窗里也有的选项会注明。
-* `--list`：采集设备、原生格式、音频设备。
+* `--list`：采集设备、原生格式、音频设备、显卡和显示器（各自的序号，以及每个显示器接在哪块显卡上）。
+
+### 多块显卡
+
+显示器不必接在渲染用的显卡上。例如主显示器接核显、另有一块 RTX 独显：`gpu = auto` 选中独显来渲染和跑 VFX，画面照样输出到核显接的显示器，不用改任何设置。
+
+* 这时每一帧要由 Windows 从一块显卡交给另一块，启动时日志里有一条警告写明两块显卡的名字。想要最低延迟，把显示器接到渲染用的那块显卡上。
+* 补帧 / 超分 / HDR 只能在 NVIDIA RTX 显卡上跑。`gpu` 选了别的显卡又开着它们时，启动会报错并说明原因；`office` 版没有 VFX，可以用 `gpu` 选任意一块。
+* `gpu` 写的名字或序号对不上任何显卡时启动报错，不会悄悄换一块。
 
 ## 按键与设置弹窗
 
@@ -127,7 +137,7 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 表盘有两种版面，`dashboard = latency|status|auto` 选择：
 
 * `latency`：延迟大数字和构成、GPU 预算、历史曲线，加上设置和日志。带 VFX 的版本默认用它。
-* `status`：只有接了什么、开了什么（采集、输出、音频、截图数量、Claude 状态）、设置和日志，不显示延迟。没有 VFX 的版本默认用它。
+* `status`：只有接了什么、开了什么（采集、输出、音频、截图数量、Claude 状态、OCR 服务状态）、设置和日志，不显示延迟。没有 VFX 的版本默认用它。
 
 | 组 | 项 |
 |---|---|
@@ -148,7 +158,8 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 | 打开 / 关闭 Claude 面板 | 点"Claude"，面板右上角 ✕ | Menu 键，B 关闭 | Tab |
 | 用预设提问（全画面） | 点面板底部的预设按钮 | 方向键选中，A | |
 | 截图选区 | 点"截图"，拖出区域，或点"全画面" | X，左摇杆移动选区、右摇杆改大小，A 确认 | c，Enter 取全画面 |
-| 选区后的菜单 | 点"仅保存"、某个预设或"取消" | 方向键选中，A | 0 仅保存，1–9 预设 |
+| 选区后的菜单 | 点"仅保存"、某个预设、"暂存，继续截"或"取消" | 方向键选中，A | 0 仅保存，1–9 预设，a 暂存 |
+| 清空暂存的截图 | 点工具条上的"清空 N 张" | 方向键选中，A | |
 | 翻看回答 | 在面板里上下拖动，或滚轮 | 右摇杆 | |
 | 取消 / 返回 | 点"取消"，或右键 | B | Esc |
 | 隐藏 / 显示全部控件 | 点"隐藏"；隐藏后点"显示控件" | Y | h |
@@ -156,15 +167,42 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 * **隐藏**：隐藏后工具条、Claude 面板和提示都不再出现，画面保持干净；动一下鼠标或手柄时左上角只出现一个"显示控件"按钮，点它恢复原样（面板里的内容还在）。隐藏期间到达的回答不会丢。
 * **预设 Prompt**：exe 旁的 `prompts\` 文件夹（`prompts` 可以指定别的文件夹），里面每个 `.md` 或 `.txt` 文件就是一个按钮，最多 9 个，改完重启生效。
   * 文件名是按钮上的名称，开头的数字只决定顺序、不显示：`1 讲解画面.md` 的按钮是"讲解画面"。
-  * 文件内容整个就是发给 Claude 的 Prompt，没有任何语法。
+  * 文件内容整个就是这个预设的 Prompt，没有任何语法。
+  * 文件夹里没有预设文件时，没有内置的 Prompt，Claude 相关的按钮不出现。
   * 文件名以 `_` 开头的不加载，可以用来临时停用一个预设。
+* **消息模板**：程序发给 Claude 的每一个字都来自 `prompts\` 里的文件，代码里没有写死的话，改完重启生效，不用重新编译。Claude 不会直接收到截图内容，而是被告知去读哪些文件；"告知"用的那段话就是消息模板。
+  * `_消息模板-图片.md`：不做 OCR 时使用，交给 Claude 的是截图文件（`.png`）。
+  * `_消息模板-文本.md`：`office` 版做 OCR 时使用，交给 Claude 的是识别结果文件（`.md`）。
+  * 模板里 `{prompt}` 换成所选预设的内容，`{files}` 换成要读的文件，每行一个完整路径，按截图顺序。预设文件里也可以写 `{files}`，例如把模板改成只有一行 `{prompt}`，在每个预设里自己写"读取 {files}，然后…"。
+  * 模板文件不存在或是空的时，无法提问，面板里会写明缺的是模板。
+  * Claude 要自己读文件，所以用 `--tools` 限制工具时要留着 `Read`。
   * 面板底部的按钮一点就截取当前全画面并提问；先选区再点菜单里的预设，则只问那一块。
-* **回答**：显示在右侧面板里，按 Markdown 排版（标题、粗体 / 斜体、行内代码、代码块、列表、引用、分隔线、链接文字；表格按行显示，不对齐列）。
+* **几屏内容一起问**：一屏放不下的内容，选区后点"暂存，继续截"，画面恢复后去翻页，再截下一张；截到最后一张时点预设，暂存的几张连同这一张按截图顺序一起提问。
+  * 工具条上的"清空 N 张"显示已暂存的张数，点它放弃暂存（文件还在）；"新对话"也会清空。最多暂存 9 张。
+  * 有暂存时，面板底部的预设按钮不再截全画面，而是直接用暂存的几张提问。* **回答**：显示在右侧面板里，按 Markdown 排版（标题、粗体 / 斜体、行内代码、代码块、列表、引用、分隔线、链接文字；表格按行显示，不对齐列）。
 * **保存位置**：exe 旁的 `screenshots\年-月-日\时分秒-毫秒.png`，`screenshot-dir` 可以改。存的是 VFX 之前的源画面，不含画面上的控件。
 * **Claude**：需要本机装好并登录 [Claude Code](https://code.claude.com/docs/en/setup)（`claude` 在 PATH 里）。第一次提问时启动子进程；同一会话里连续提问会带着上下文，"新对话"重新开始。`--no-agent` 只保留截图。
-* 子进程命令由 `agent-command` 决定，默认 `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto`，在截图目录里运行。想换模型或限制工具就在这里加参数，例如末尾加 `--model haiku` 或 `--tools "Read,WebSearch,WebFetch"`。
+* **等待时的状态行**：回答还没出来时，标题下面有一行状态，写着 Claude 正在做什么、已经等了几秒，思考时还有它自己估计的思考量，例如 `思考中… · 12 s · 约 273 tokens`；Claude Code 报告想完了之后是 `思考完毕，输出中… · 21 s`（它有时到回答出来才报告，那就一直是"思考中…"，只有秒数在走）。这一行原地改写，每秒最多一次，不会往面板里堆内容。
+* 子进程命令由 `agent-command` 决定，默认 `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto`，在截图目录里运行。仓库的 `CameraVFX.ini` 里 `[screenshots / Claude]` 下写着这一行，直接改它就行；想换模型或限制工具就在末尾加参数，例如 `--model haiku` 或 `--tools "Read,WebSearch,WebFetch"`。程序路径里有空格时只给路径加双引号：`agent-command = "C:\Program Files\Claude\claude.exe" -p …`。
 
 注意两点：auto 权限模式下 Claude Code 可以自行使用工具（执行命令、读写文件、联网），而发给它的截图内容来自屏幕，画面里的文字有可能被它当成指令；每次提问按你 Claude Code 的默认模型计费，面板里每条回答下面写着耗时和费用。
+
+### OCR（office 版）
+
+`office` 版里 Claude 不看截图：截图先交给本机的 OXR 文档解析服务识别成 Markdown 并存成文件，Claude 被告知去读这些 `.md` 文件（用的是 `_消息模板-文本.md`）。OXR 的客户端代码在 `src/ocr/` 里，和程序一起编译。
+
+* **识别什么**：文字、表格（Markdown 表格）和数学公式（LaTeX，`$...$` / `$$...$$`）。图片和图表不识别，也不会描述。
+* **保存**：识别结果存在截图旁边，同名的 `.md`，例如 `175426-170.png` 对应 `175426-170.md`，每张截图一个。只有提问时才识别，"仅保存"和还在暂存的截图不识别。
+* **几张一起**：一次提问带几张截图时，它们同时发给服务，模型把它们合成一批来算，所以三张用的时间和一张差不多，而不是三倍。
+* **识别不出来时**：截图里没有文字，或者服务连不上，这一次提问直接失败，面板里写明原因，不会改成让它读图片。几张里只有个别读不出来时跳过那几张并提示一次，其余照常提问。
+* **服务**：由 `tools/deploy_oxr_wsl.sh` 部署在 WSL2 的 Docker 里（`wsl -d Ubuntu-24.04 -- bash -l /mnt/c/.../tools/deploy_oxr_wsl.sh`）（需要 NVIDIA 显卡，权重约 3.2 GB，占 8–10 GB 显存），默认地址 `http://127.0.0.1:8000/v1`。重启电脑或 WSL 之后要先 `wsl -- docker start oxr`，模型加载一两分钟。程序每 10 秒探测一次，状态显示在表盘的"OCR"一行；连不上和重新连上时画面上各提示一次。
+* **耗时**：1080p 的整屏密集文字一张 1.3–2.4 秒，文字少的画面 0.1–0.4 秒（RTX 5090），之后才开始等 Claude。整屏文字 3 张一起约 3.0 秒（逐张要 7.1 秒），6 张一起约 3.6 秒（逐张 14.1 秒）。
+
+| 键 | 取值（默认） | 说明 |
+|---|---|---|
+| `ocr` | 开关（开） | 关掉后和其他版本一样，把截图本身发给 Claude |
+| `ocr-url` | 地址（`http://127.0.0.1:8000/v1`） | OXR 服务地址，只支持 http，可以指向局域网里的另一台机器 |
+| `ocr-timeout` | 秒数（`30`） | 一张截图最多等多久 |
 
 画面控件和 Claude 这两部分都是编译期可选的，见"快速开始"里的两个裁剪版本。
 
@@ -174,8 +212,9 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 * `--csv 文件`：逐帧时间记录；`--report-detail`：每次状态都打印分段 p50 / p99 表。指标定义见 [DESIGN.md](docs/DESIGN.md)。
 * `tools/bench.sh [秒数]`（Git Bash）：依次跑直通、补帧、全链路等配置，结果写到 `out/bench/`。exe 位置可用 `CAMERAVFX_EXE` 指定。
 * HDMI 回环：`--timecode` 在画面顶部画时间码条，把显卡输出接回采集卡，加 `--decode-timecode` 即得到上屏到采集的延迟。`--marker` 画一个闪烁方块，供光电二极管或慢动作拍摄校准。
-* `ctest --preset release`：`pacing_test`（出帧节奏仿真）、`startup_test`（真实开机过程回归）、`repeat_test`（重复帧检测）、`glitch_test`（坏帧检测）、`log_test`（异步日志）、`markdown_test`（Markdown 解析）、`overlay_test`（画面控件的手柄 / 指针 / 按键流程）、`agent_test`（JSON 解析与预设文件）。
-* `overlay_demo 输出.png 步骤...`：不开窗口，按步骤操作画面控件（`click:600,50`、`key:c`、`pad:hide`、`answer:标题=Markdown`…）后把叠加层渲染成一张 PNG，用来检查界面。
+* `ctest --preset release`：`pacing_test`（出帧节奏仿真）、`startup_test`（真实开机过程回归）、`repeat_test`（重复帧检测）、`glitch_test`（坏帧检测）、`log_test`（异步日志）、`markdown_test`（Markdown 解析）、`overlay_test`（画面控件的手柄 / 指针 / 按键流程）、`agent_test`（JSON 解析、预设文件、发给 Claude 的消息、用替身进程走一遍会话）、`ocr_test`（只在带 OCR 的版本里：去掉图片占位行、服务连不上时的报错）、`ocr_client_test`（同上：OXR 客户端对一个进程内的替身服务，包括批量）。这两个都不需要服务在运行。
+* `ocr_cli 图片...`（带 OCR 的版本）：不开主程序，直接把一张或几张图片交给 OXR 并打印 Markdown；几张时作为一批发出并报告总耗时，`--parallel 1` 改成逐张，`--ping` 只检查服务在不在。
+* `overlay_demo 输出.png 步骤...`：不开窗口，按步骤操作画面控件（`click:600,50`、`key:c`、`pad:hide`、`held:2`、`answer:标题=Markdown`…）后把叠加层渲染成一张 PNG，用来检查界面。
 * `CameraVFX.exe --selftest`：补帧画质对真值的 PSNR、超分 / TrueHDR 耗时、HDR 通道顺序、时间码编解码，不需要采集卡。
 * `audio_test`：对真实音频设备测试；`tui_demo`：表盘演示。
 
@@ -189,5 +228,5 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 
 ## 许可
 
-* `third_party/nvvfx`（VFX SDK 1.3.0 的头文件和 proxy）和 `third_party/ftxui`（FTXUI 6.1.9）都是 MIT 许可。
+* `third_party/nvvfx`（VFX SDK 1.3.0 的头文件和 proxy）、`third_party/ftxui`（FTXUI 6.1.9）、`third_party/httplib`（cpp-httplib 0.69.0）和 `third_party/nlohmann`（JSON for Modern C++）都是 MIT 许可；后两个只有带 OCR 的版本用到。
 * VFX 运行时 DLL 不在仓库里。它们受 NVIDIA Software License Agreement 和 AI 产品附加条款约束，PDF 随运行时放在 `nvvfx_runtime\licenses\`。再分发条款没有审查过：安装出来的文件夹可以自己换机器用，对外分发前要先确认条款。

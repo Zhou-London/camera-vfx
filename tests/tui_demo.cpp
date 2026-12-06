@@ -109,6 +109,7 @@ struct SimApp {
             s.screenshotDir = "C:\\Users\\me\\CameraVFX\\screenshots";
             s.screenshots = 7;
             s.assistant = "回答中…";
+            s.ocr = "已连上";
         }
         return s;
     }

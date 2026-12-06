@@ -81,9 +81,9 @@ bool TestPointerScreenshot() {
     u.Mouse(UiMouse::Kind::Move, 900, 700);
     u.Mouse(UiMouse::Kind::Up, 900, 700);
     ok = ok && Same(u.ui.Spotlight(), 400, 300, 900, 700) && u.ui.WantsCursor();
-    u.Mouse(UiMouse::Kind::Move, 1000, 540);
-    u.Mouse(UiMouse::Kind::Down, 1000, 540);
-    u.Mouse(UiMouse::Kind::Up, 1000, 540);
+    u.Mouse(UiMouse::Kind::Move, 1000, 480);
+    u.Mouse(UiMouse::Kind::Down, 1000, 480);
+    u.Mouse(UiMouse::Kind::Up, 1000, 480);
     const std::optional<UiAction> shot = u.Action();
     ok = ok && shot && shot->kind == UiAction::Kind::Capture && shot->preset == 0 && Same(shot->rect, 400, 300, 900, 700);
     ok = ok && u.ui.OnKey('C') && u.Next(UiAction::Kind::BeginCapture) && u.ui.OnKey(VK_RETURN) && Same(u.ui.Spotlight(), 0, 0, 1920, 1080);
@@ -111,6 +111,45 @@ bool TestHide() {
     ok = ok && u.Next(UiAction::Kind::BeginCapture);
     u.Pad(PadEvent::Kind::Back);
     ok = ok && u.Next(UiAction::Kind::CancelCapture) && u.ui.OnKey('H') && u.ui.OnKey('C') && u.Next(UiAction::Kind::BeginCapture);
+    return ok && !u.Action();
+}
+
+bool TestHold() {
+    Ui u;
+    auto click = [&](int x, int y) {
+        u.Mouse(UiMouse::Kind::Move, x, y);
+        u.Mouse(UiMouse::Kind::Down, x, y);
+        u.Mouse(UiMouse::Kind::Up, x, y);
+    };
+    constexpr int kClearButtonX = 760, kToolbarY = 50;
+    click(kClearButtonX, kToolbarY);
+    bool ok = !u.Action();
+
+    // Pointer: the menu under a selection is save only, the two presets, hold, cancel.
+    ok = ok && u.ui.OnKey('C') && u.Next(UiAction::Kind::BeginCapture);
+    u.Mouse(UiMouse::Kind::Move, 400, 300);
+    u.Mouse(UiMouse::Kind::Down, 400, 300);
+    u.Mouse(UiMouse::Kind::Up, 900, 700);
+    click(1000, 600);
+    const std::optional<UiAction> held = u.Action();
+    ok = ok && held && held->kind == UiAction::Kind::Capture && held->preset == UiAction::kHold && Same(held->rect, 400, 300, 900, 700) && !u.ui.Spotlight() &&
+         !u.Action();
+
+    // Key and gamepad: a holds, and below the last preset comes hold, then cancel.
+    ok = ok && u.ui.OnKey('C') && u.Next(UiAction::Kind::BeginCapture) && u.ui.OnKey(VK_RETURN) && u.ui.OnKey('A') &&
+         u.Next(UiAction::Kind::Capture, UiAction::kHold);
+    u.Pad(PadEvent::Kind::Capture);
+    u.Pad(PadEvent::Kind::Accept);
+    for (int i = 0; i < 2; i++) u.Pad(PadEvent::Kind::Down);
+    u.Pad(PadEvent::Kind::Accept);
+    ok = ok && u.Next(UiAction::Kind::BeginCapture) && u.Next(UiAction::Kind::Capture, UiAction::kHold);
+
+    // With shots held the toolbar offers to drop them; the panel's presets stay one action for the caller to route.
+    u.ui.SetHeld(3);
+    click(kClearButtonX, kToolbarY);
+    ok = ok && u.Next(UiAction::Kind::ClearHeld);
+    u.ui.SetHeld(0);
+    click(kClearButtonX, kToolbarY);
     return ok && !u.Action();
 }
 
@@ -142,6 +181,7 @@ int main() {
     check::Expect(TestPadPanel(), "gamepad: panel, preset buttons, back");
     check::Expect(TestPointerScreenshot(), "pointer and keys: drag a region, click the menu, whole picture, escape order");
     check::Expect(TestHide(), "hide: the button, the gamepad and the key hide the controls; one button brings them back");
+    check::Expect(TestHold(), "hold: the menu, the key and the gamepad keep a shot for later; the toolbar drops the held ones");
     check::Expect(TestDrawing(), "drawing: the answer panel reaches the caller as an overlay frame");
     LogShutdown();
     return check::Summary();
