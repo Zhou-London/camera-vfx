@@ -13,6 +13,11 @@ inline constexpr int kMaxFgMultiplier = 4;
 
 enum class UiMode { Auto, Tui, Plain };
 enum class DashboardChoice { Auto, Latency, Status };
+enum class AgentBackend { Claude, Antigravity };
+
+inline const char* AgentBackendName(AgentBackend backend) {
+    return backend == AgentBackend::Antigravity ? "Antigravity" : "Claude";
+}
 
 struct KeyScriptStep {
     double atSec = 0;
@@ -82,9 +87,13 @@ struct Options {
     bool d3dDebug = false;
 
     bool gui = true;
+    double overlayOpacity = 0.88;
+    double overlayFontScale = 1.0;
     std::string screenshotDir;
     bool agent = true;
+    AgentBackend agentBackend = AgentBackend::Antigravity;
     std::string agentCommand = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto";
+    std::string agyCommand = "agy --input-format stream-json --output-format stream-json --dangerously-skip-permissions";
     std::string prompts;
     bool ocr = true;
     std::string ocrUrl = "http://127.0.0.1:8000/v1";

@@ -18,6 +18,20 @@ LPARAM ClientPos(HWND h, LPARAM screenPos) {
     ScreenToClient(h, &p);
     return MAKELPARAM(p.x, p.y);
 }
+
+HCURSOR CursorFor(CursorShape shape) {
+    switch (shape) {
+    case CursorShape::None: return nullptr;
+    case CursorShape::Arrow: return LoadCursorW(nullptr, IDC_ARROW);
+    case CursorShape::Cross: return LoadCursorW(nullptr, IDC_CROSS);
+    case CursorShape::Move: return LoadCursorW(nullptr, IDC_SIZEALL);
+    case CursorShape::SizeWE: return LoadCursorW(nullptr, IDC_SIZEWE);
+    case CursorShape::SizeNS: return LoadCursorW(nullptr, IDC_SIZENS);
+    case CursorShape::SizeNWSE: return LoadCursorW(nullptr, IDC_SIZENWSE);
+    case CursorShape::SizeNESW: return LoadCursorW(nullptr, IDC_SIZENESW);
+    }
+    return nullptr;
+}
 #endif
 }
 
@@ -35,11 +49,11 @@ bool Presenter::PopMouse(MouseEvent& e) {
     return true;
 }
 
-void Presenter::SetCursorVisible(bool visible) {
-    if (cursorVisible_ == visible) return;
-    cursorVisible_ = visible;
+void Presenter::SetCursorShape(CursorShape shape) {
+    if (cursorShape_ == shape) return;
+    cursorShape_ = shape;
     POINT p;
-    if (GetCursorPos(&p) && WindowFromPoint(p) == hwnd_) SetCursor(visible ? LoadCursorW(nullptr, IDC_ARROW) : nullptr);
+    if (GetCursorPos(&p) && WindowFromPoint(p) == hwnd_) SetCursor(CursorFor(shape));
 }
 #endif
 
@@ -54,18 +68,33 @@ LRESULT CALLBACK Presenter::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 #if CAMERAVFX_OVERLAY
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) {
-            SetCursor(self && self->cursorVisible_ ? LoadCursorW(nullptr, IDC_ARROW) : nullptr);
+            SetCursor(self ? CursorFor(self->cursorShape_) : nullptr);
             return TRUE;
         }
         break;
     case WM_MOUSEMOVE: if (self) self->PushMouse(MouseEvent::Kind::Move, lp, false, 0); return 0;
     case WM_LBUTTONDOWN:
-        SetCapture(h);
-        if (self) self->PushMouse(MouseEvent::Kind::Down, lp, false, 0);
+        if (self) {
+            self->mouseCaptured_ = true;
+            SetCapture(h);
+            self->PushMouse(MouseEvent::Kind::Down, lp, false, 0);
+        }
         return 0;
     case WM_LBUTTONUP:
-        ReleaseCapture();
-        if (self) self->PushMouse(MouseEvent::Kind::Up, lp, false, 0);
+        if (self) {
+            self->mouseCaptured_ = false;
+            if (GetCapture() == h) ReleaseCapture();
+            self->PushMouse(MouseEvent::Kind::Up, lp, false, 0);
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        if (self && self->mouseCaptured_) {
+            self->mouseCaptured_ = false;
+            POINT p{};
+            GetCursorPos(&p);
+            ScreenToClient(h, &p);
+            self->PushMouse(MouseEvent::Kind::Up, MAKELPARAM(p.x, p.y), false, 0);
+        }
         return 0;
     case WM_RBUTTONDOWN: if (self) self->PushMouse(MouseEvent::Kind::Down, lp, true, 0); return 0;
     case WM_MOUSEWHEEL: if (self) self->PushMouse(MouseEvent::Kind::Wheel, ClientPos(h, lp), false, GET_WHEEL_DELTA_WPARAM(wp)); return 0;

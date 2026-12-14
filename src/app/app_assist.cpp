@@ -1,4 +1,5 @@
 #include "app.h"
+#include <cmath>
 #include <format>
 
 namespace cameravfx {
@@ -7,9 +8,26 @@ namespace {
 constexpr wchar_t kScreenshotFolder[] = L"screenshots";
 #if CAMERAVFX_AGENT
 constexpr wchar_t kPromptsFolder[] = L"prompts";
-constexpr char kWaiting[] = "等待 Claude…";
 constexpr char kThinking[] = "思考中…";
+
+std::string WaitingLabel(AgentBackend backend) {
+    return std::string("等待 ") + AgentBackendName(backend) + "…";
+}
 #endif
+
+CursorShape ToCursorShape(UiCursor cursor) {
+    switch (cursor) {
+    case UiCursor::None: return CursorShape::None;
+    case UiCursor::Arrow: return CursorShape::Arrow;
+    case UiCursor::Cross: return CursorShape::Cross;
+    case UiCursor::Move: return CursorShape::Move;
+    case UiCursor::SizeWE: return CursorShape::SizeWE;
+    case UiCursor::SizeNS: return CursorShape::SizeNS;
+    case UiCursor::SizeNWSE: return CursorShape::SizeNWSE;
+    case UiCursor::SizeNESW: return CursorShape::SizeNESW;
+    }
+    return CursorShape::None;
+}
 
 std::filesystem::path NewScreenshotPath(const std::filesystem::path& root) {
     SYSTEMTIME t{};
@@ -29,7 +47,7 @@ void App::StartGui() {
     if (options_.agent && options_.ocr) {
         ocr_ = std::make_unique<OcrService>(OcrOptions{options_.ocrUrl, options_.ocrTimeoutSec});
         readsText = true;
-        LOGI("ocr: Claude Code is given each screenshot as a Markdown file written by the OXR service at %s, not the picture", options_.ocrUrl.c_str());
+        LOGI("ocr: agent is given each screenshot as a Markdown file written by the OXR service at %s, not the picture", options_.ocrUrl.c_str());
     }
 #endif
 #if CAMERAVFX_AGENT
@@ -39,9 +57,13 @@ void App::StartGui() {
         presets_ = LoadPresets(folder);
         for (const Preset& p : presets_) labels.push_back(p.label);
         messageTemplate_ = LoadMessageTemplate(folder / (readsText ? kTextMessageFile : kPictureMessageFile));
+        gui_.SetAgentName(AgentBackendName(options_.agentBackend));
     }
 #endif
-    LOGI("screenshots: %s; %zu preset prompt(s) for Claude Code", WideToUtf8(screenshotDir_.c_str()).c_str(), labels.size());
+    gui_.SetPanelOpacity((float)options_.overlayOpacity);
+    gui_.SetFontScale((float)options_.overlayFontScale);
+    LOGI("screenshots: %s; %zu preset prompt(s) for %s", WideToUtf8(screenshotDir_.c_str()).c_str(), labels.size(),
+         AgentBackendName(options_.agentBackend));
     gui_.Start(std::move(labels));
     guiOn_ = true;
 }
@@ -64,6 +86,8 @@ void App::UpdateGui(int64_t now) {
     }
     gui_.Tick(now);
     for (UiAction action; gui_.PopAction(action);) HandleUiAction(action, now);
+    options_.overlayOpacity = std::round((double)gui_.PanelOpacity() * 100.0) / 100.0;
+    options_.overlayFontScale = std::round((double)gui_.FontScale() * 100.0) / 100.0;
     HandleSavedShots(now);
 #if CAMERAVFX_AGENT
     HandleAgentEvents(now);
@@ -72,7 +96,7 @@ void App::UpdateGui(int64_t now) {
     ShowOcrState(now);
 #endif
     pipeline_.SetSpotlight(gui_.Spotlight());
-    pipeline_.SetCursorVisible(gui_.WantsCursor());
+    pipeline_.SetCursorShape(ToCursorShape(gui_.Cursor()));
     for (OverlayFrame frame; gui_.TakeFrame(frame);) {
         if (!frame.pixels.empty()) pipeline_.SetOverlay(frame.size, frame.dirty, frame.pixels.data());
         if (!frame.visible) pipeline_.HideOverlay();
@@ -110,6 +134,7 @@ void App::HandleUiAction(const UiAction& action, int64_t now) {
         if (agent_) agent_->Reset();
         waitingAnswers_.clear();
         answering_ = false;
+        streamedAnswer_.clear();
         gui_.ClearAnswers();
         gui_.Toast("已开始新对话", now);
         LOGI("agent: new conversation");
@@ -126,7 +151,7 @@ int App::HeldCount() const {
 
 void App::TakeScreenshot(const RECT& windowRect, int preset, int64_t now) {
     if (preset == UiAction::kHold && HeldCount() >= kMaxHeldShots) {
-        gui_.Toast(std::format("最多暂存 {} 张：先选预设提问，或点「清空」", kMaxHeldShots), now);
+        gui_.Toast(std::format("已达暂存上限（{} 张）", kMaxHeldShots), now);
         return;
     }
     const std::filesystem::path path = NewScreenshotPath(screenshotDir_);
@@ -162,7 +187,7 @@ void App::HandleSavedShots(int64_t now) {
 void App::FinishShotStep(const ShotStep& step, int64_t now) {
     std::vector<std::filesystem::path> asked;
     if (step.kind == ShotStep::Kind::DropHeld) {
-        if (!heldShots_.empty()) gui_.Toast(std::format("已清空暂存的 {} 张截图（文件还在）", heldShots_.size()), now);
+        if (!heldShots_.empty()) gui_.Toast(std::format("已清空暂存（{} 张）", heldShots_.size()), now);
         heldShots_.clear();
         return;
     }
@@ -178,7 +203,7 @@ void App::FinishShotStep(const ShotStep& step, int64_t now) {
         LOGI("screenshot: %s", path.c_str());
         if (step.preset == UiAction::kHold) {
             heldShots_.push_back(step.path);
-            gui_.Toast(std::format("已暂存第 {} 张：翻页后继续截，截到最后一张时选预设提问", heldShots_.size()), now);
+            gui_.Toast(std::format("已暂存第 {} 张", heldShots_.size()), now);
             return;
         }
         gui_.Toast("已保存 " + path, now);
@@ -187,14 +212,20 @@ void App::FinishShotStep(const ShotStep& step, int64_t now) {
         asked.push_back(step.path);
     }
 #if CAMERAVFX_AGENT
-    if (!asked.empty() && (size_t)step.preset < presets_.size()) AskClaude(step.preset, std::move(asked), now);
+    if (!asked.empty() && (size_t)step.preset < presets_.size()) AskAgent(step.preset, std::move(asked), now);
 #endif
 }
 
 #if CAMERAVFX_AGENT
-void App::AskClaude(int preset, std::vector<std::filesystem::path> images, int64_t now) {
+void App::AskAgent(int preset, std::vector<std::filesystem::path> images, int64_t now) {
     if (!agent_) {
-        AgentOptions agent{Utf8ToWide(options_.agentCommand.c_str()), screenshotDir_, messageTemplate_};
+        const bool isAgy = options_.agentBackend == AgentBackend::Antigravity;
+        const std::string& command = isAgy ? options_.agyCommand : options_.agentCommand;
+        AgentOptions agent;
+        agent.command = Utf8ToWide(command.c_str());
+        agent.workDir = screenshotDir_;
+        agent.messageTemplate = messageTemplate_;
+        agent.protocol = isAgy ? AgentProtocol::Antigravity : AgentProtocol::Auto;
 #if CAMERAVFX_OCR
         if (ocr_)
             agent.prepare = [ocr = ocr_.get()](const std::vector<std::filesystem::path>& shots) {
@@ -203,11 +234,12 @@ void App::AskClaude(int preset, std::vector<std::filesystem::path> images, int64
                 return files;
             };
 #endif
-        agent_ = std::make_unique<ClaudeSession>(std::move(agent));
+        agent_ = std::make_unique<AgentSession>(std::move(agent));
     }
     const Preset& p = presets_[preset];
     const size_t count = images.size();
-    LOGI("agent: asking '%s' about %zu screenshot(s), the last one %s", p.label.c_str(), count, WideToUtf8(images.back().filename().c_str()).c_str());
+    LOGI("agent (%s): asking '%s' about %zu screenshot(s), the last one %s", AgentBackendName(options_.agentBackend), p.label.c_str(), count,
+         WideToUtf8(images.back().filename().c_str()).c_str());
     agent_->Ask(p.prompt, std::move(images));
     waitingAnswers_.push_back(count > 1 ? std::format("{}（{} 张截图）", p.label, count) : p.label);
     if (!answering_) BeginNextAnswer(now);
@@ -219,10 +251,11 @@ void App::BeginNextAnswer(int64_t now) {
     gui_.BeginAnswer(std::move(waitingAnswers_.front()));
     waitingAnswers_.pop_front();
     answerHasText_ = false;
+    streamedAnswer_.clear();
     answerStart_ = now;
     activityShown_ = false;
     thinkingTokens_ = 0;
-    SetActivity(kWaiting, now);
+    SetActivity(WaitingLabel(options_.agentBackend), now);
 }
 
 void App::SetActivity(std::string activity, int64_t now) {
@@ -231,8 +264,8 @@ void App::SetActivity(std::string activity, int64_t now) {
     ShowActivity(now);
 }
 
-// The line under an answer in the making: what Claude is at, for how long the question has been out and, while it
-// thinks, how much it has thought. It is one line that is rewritten, when Claude turns to something else and
+// The line under an answer in the making: what the agent is at, for how long the question has been out and, while it
+// thinks, how much it has thought. It is one line that is rewritten, when the agent turns to something else and
 // otherwise once a second, so that a long wait shows life without filling the panel.
 void App::ShowActivity(int64_t now) {
     if (!answering_) return;
@@ -256,7 +289,7 @@ void App::HandleAgentEvents(int64_t now) {
             LOGW("agent: left out of the question: %s", e.text.c_str());
             gui_.Toast("没有用上 " + e.text, now);
             break;
-        case AgentEvent::Kind::Asked: SetActivity(kWaiting, now); break;
+        case AgentEvent::Kind::Asked: SetActivity(WaitingLabel(options_.agentBackend), now); break;
         case AgentEvent::Kind::Thinking:
             thinkingTokens_ += e.tokens;
             SetActivity(kThinking, now);
@@ -272,16 +305,36 @@ void App::HandleAgentEvents(int64_t now) {
             gui_.AppendAnswer(std::move(e.text));
             SetActivity("回答中…", now);
             break;
-        case AgentEvent::Kind::Done:
-            if (!answerHasText_ && !e.text.empty()) {
+        case AgentEvent::Kind::TextDelta:
+            answerHasText_ = true;
+            streamedAnswer_ += e.text;
+            gui_.AppendAnswerDelta(std::move(e.text));
+            SetActivity("回答中…", now);
+            break;
+        case AgentEvent::Kind::Done: {
+            if (!streamedAnswer_.empty()) {
+                LOGI("agent: %s", streamedAnswer_.c_str());
+                streamedAnswer_.clear();
+            } else if (!answerHasText_ && !e.text.empty()) {
                 LOGI("agent: %s", e.text.c_str());
                 gui_.AppendAnswer(std::move(e.text));
             }
-            LOGI("agent: done in %.1f s, $%.4f", e.seconds, e.costUsd);
-            gui_.FinishAnswer(std::format("完成 · {:.1f} s · ${:.3f}", e.seconds, e.costUsd), false);
+            const double sec = e.seconds > 0 ? e.seconds : Qpc::ToSec(now - answerStart_);
+            if (e.hasCost) {
+                LOGI("agent: done in %.1f s, $%.4f", sec, e.costUsd);
+                gui_.FinishAnswer(std::format("完成 · {:.1f} s · ${:.3f}", sec, e.costUsd), false);
+            } else if (e.tokens > 0) {
+                LOGI("agent: done in %.1f s, %d tokens", sec, e.tokens);
+                gui_.FinishAnswer(std::format("完成 · {:.1f} s · {} tokens", sec, e.tokens), false);
+            } else {
+                LOGI("agent: done in %.1f s", sec);
+                gui_.FinishAnswer(std::format("完成 · {:.1f} s", sec), false);
+            }
             BeginNextAnswer(now);
             break;
+        }
         case AgentEvent::Kind::Failed:
+            streamedAnswer_.clear();
             LOGW("agent: failed: %s", e.text.c_str());
             gui_.FinishAnswer("失败：" + e.text, true);
             BeginNextAnswer(now);
@@ -297,7 +350,7 @@ void App::ShowOcrState(int64_t now) {
     if (!ocr_) return;
     const OcrState state = ocr_->State();
     if (state == ocrShown_) return;
-    if (state == OcrState::Unreachable) gui_.Toast("OCR 服务没有连上，Claude 读不到截图里的文字", now);
+    if (state == OcrState::Unreachable) gui_.Toast("OCR 服务没有连上，无法读取截图里的文字", now);
     else if (ocrShown_ == OcrState::Unreachable) gui_.Toast("OCR 服务已连上", now);
     ocrShown_ = state;
 }

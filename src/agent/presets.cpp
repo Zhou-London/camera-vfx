@@ -79,14 +79,14 @@ std::vector<Preset> LoadPresets(const std::filesystem::path& folder) {
         if (prompt.empty()) LOGW("prompts: %s is empty or cannot be read", WideToUtf8(f.path.filename().c_str()).c_str());
         else presets.push_back({WideToUtf8(f.label.c_str()), std::move(prompt)});
     }
-    if (presets.empty()) LOGW("prompts: no .md or .txt file in %s, so there is nothing to ask Claude", WideToUtf8(folder.c_str()).c_str());
+    if (presets.empty()) LOGW("prompts: no .md or .txt file in %s, so there is nothing to ask the agent", WideToUtf8(folder.c_str()).c_str());
     return presets;
 }
 
 std::string LoadMessageTemplate(const std::filesystem::path& file) {
     std::string text = ReadPrompt(file);
     const std::string name = WideToUtf8(file.c_str());
-    if (text.empty()) LOGW("prompts: the message template %s is missing or empty, so Claude cannot be asked", name.c_str());
+    if (text.empty()) LOGW("prompts: the message template %s is missing or empty, so the agent cannot be asked", name.c_str());
     else if (text.find(kPromptMark) == std::string::npos) LOGW("prompts: %s has no %s, so the preset itself is not sent", name.c_str(), kPromptMark.data());
     return text;
 }

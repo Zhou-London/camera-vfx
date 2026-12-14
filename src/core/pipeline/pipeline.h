@@ -106,6 +106,7 @@ public:
 #if CAMERAVFX_OVERLAY
     bool PopMouse(MouseEvent& e) { return presenter_.PopMouse(e); }
     void SetCursorVisible(bool visible) { presenter_.SetCursorVisible(visible); }
+    void SetCursorShape(CursorShape shape) { presenter_.SetCursorShape(shape); }
     void SetOverlay(FrameSize size, const RECT& dirty, const uint8_t* premultipliedBgra);
     void HideOverlay() { overlayVisible_ = false; }
     void SetSpotlight(const std::optional<RECT>& windowRect) { spotlight_ = windowRect; }

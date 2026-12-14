@@ -11,7 +11,7 @@
 #include "gui/overlay_ui.h"
 #endif
 #if CAMERAVFX_AGENT
-#include "agent/claude_session.h"
+#include "agent/agent_session.h"
 #include "agent/presets.h"
 #endif
 #if CAMERAVFX_OCR
@@ -94,7 +94,7 @@ private:
     int HeldCount() const;
 #endif
 #if CAMERAVFX_AGENT
-    void AskClaude(int preset, std::vector<std::filesystem::path> images, int64_t now);
+    void AskAgent(int preset, std::vector<std::filesystem::path> images, int64_t now);
     void BeginNextAnswer(int64_t now);
     void HandleAgentEvents(int64_t now);
     void SetActivity(std::string activity, int64_t now);
@@ -159,12 +159,13 @@ private:
     OcrState ocrShown_ = OcrState::Unknown;
 #endif
 #if CAMERAVFX_AGENT
-    std::unique_ptr<ClaudeSession> agent_;
+    std::unique_ptr<AgentSession> agent_;
     std::vector<Preset> presets_;
     std::string messageTemplate_;
     std::deque<std::string> waitingAnswers_;
     bool answering_ = false;
     bool answerHasText_ = false;
+    std::string streamedAnswer_;
     std::string activity_;
     int64_t answerStart_ = 0;
     int activitySec_ = 0;

@@ -47,6 +47,7 @@ struct AppStatus {
     StageTimes stages;
     std::string screenshotDir;
     uint64_t screenshots = 0;
+    std::string assistantName;
     std::string assistant;
     std::string ocr;
     std::string notice;

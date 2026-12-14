@@ -1,6 +1,7 @@
-#include "claude_session.h"
+#include "agent_session.h"
 #include "json.h"
 #include "presets.h"
+#include <cwctype>
 #include <format>
 
 namespace cameravfx {
@@ -20,17 +21,49 @@ std::string FailureText(const Json& result) {
     for (const Json& error : result["errors"].Items()) text += (text.empty() ? "" : "\n") + error.Str();
     return text.empty() ? result["subtype"].Str() : text;
 }
+
+std::wstring FirstCommandToken(std::wstring_view command) {
+    size_t i = 0;
+    while (i < command.size() && std::iswspace(command[i])) i++;
+    if (i >= command.size()) return {};
+    if (command[i] == L'"') {
+        const size_t close = command.find(L'"', i + 1);
+        return std::wstring(command.substr(i + 1, close == std::wstring_view::npos ? close : close - i - 1));
+    }
+    size_t end = i;
+    while (end < command.size() && !std::iswspace(command[end])) end++;
+    return std::wstring(command.substr(i, end - i));
 }
 
-std::string UserMessageLine(const std::string& text) {
+}
+
+AgentProtocol ResolveAgentProtocol(AgentProtocol requested, std::wstring_view command) {
+    if (requested != AgentProtocol::Auto) return requested;
+    const std::wstring exe = FirstCommandToken(command);
+    if (exe.empty()) return AgentProtocol::Claude;
+    std::wstring stem = std::filesystem::path(exe).stem().wstring();
+    for (wchar_t& c : stem) c = (wchar_t)std::towlower(c);
+    if (stem == L"agy" || stem == L"antigravity") return AgentProtocol::Antigravity;
+    return AgentProtocol::Claude;
+}
+
+const char* AgentProtocolName(AgentProtocol protocol) {
+    return protocol == AgentProtocol::Antigravity ? "Antigravity" : "Claude Code";
+}
+
+std::string UserMessageLine(const std::string& text, AgentProtocol protocol) {
+    if (protocol == AgentProtocol::Antigravity) {
+        return R"({"event":"user","message":{"role":"user","content":[{"type":"text","text":)" + JsonQuote(text) + R"(}]}})" + "\n";
+    }
     return R"({"type":"user","message":{"role":"user","content":[{"type":"text","text":)" + JsonQuote(text) + R"(}]},"parent_tool_use_id":null})" + "\n";
 }
 
-ClaudeSession::ClaudeSession(AgentOptions options) : options_(std::move(options)) {
+AgentSession::AgentSession(AgentOptions options)
+    : options_(std::move(options)), protocol_(ResolveAgentProtocol(options_.protocol, options_.command)) {
     worker_ = std::thread([this] { Work(); });
 }
 
-ClaudeSession::~ClaudeSession() {
+AgentSession::~AgentSession() {
     {
         std::lock_guard<std::mutex> lk(m_);
         quit_ = true;
@@ -39,7 +72,7 @@ ClaudeSession::~ClaudeSession() {
     worker_.join();
 }
 
-void ClaudeSession::Ask(std::string prompt, std::vector<std::filesystem::path> images) {
+void AgentSession::Ask(std::string prompt, std::vector<std::filesystem::path> images) {
     {
         std::lock_guard<std::mutex> lk(m_);
         requests_.push_back({std::move(prompt), std::move(images)});
@@ -47,7 +80,7 @@ void ClaudeSession::Ask(std::string prompt, std::vector<std::filesystem::path> i
     wake_.notify_all();
 }
 
-void ClaudeSession::Reset() {
+void AgentSession::Reset() {
     {
         std::lock_guard<std::mutex> lk(m_);
         reset_ = true;
@@ -55,7 +88,7 @@ void ClaudeSession::Reset() {
     wake_.notify_all();
 }
 
-bool ClaudeSession::PopEvent(AgentEvent& event) {
+bool AgentSession::PopEvent(AgentEvent& event) {
     std::unique_lock<std::mutex> lk(m_, std::try_to_lock);
     if (!lk || events_.empty()) return false;
     event = std::move(events_.front());
@@ -63,12 +96,12 @@ bool ClaudeSession::PopEvent(AgentEvent& event) {
     return true;
 }
 
-void ClaudeSession::Push(AgentEvent event) {
+void AgentSession::Push(AgentEvent event) {
     std::lock_guard<std::mutex> lk(m_);
     events_.push_back(std::move(event));
 }
 
-void ClaudeSession::EndTurn() {
+void AgentSession::EndTurn() {
     {
         std::lock_guard<std::mutex> lk(m_);
         busy_ = false;
@@ -76,8 +109,9 @@ void ClaudeSession::EndTurn() {
     wake_.notify_all();
 }
 
-void ClaudeSession::Work() {
+void AgentSession::Work() {
     SetThreadDescription(GetCurrentThread(), L"CameraVFX agent");
+    const std::string agentName = AgentProtocolName(protocol_);
     for (;;) {
         Request request;
         bool alive = false;
@@ -102,17 +136,17 @@ void ClaudeSession::Work() {
         if (!alive) {
             Shutdown();
             if (!Launch()) {
-                Push({AgentEvent::Kind::Failed, "无法启动 Claude Code：" + WideToUtf8(options_.command.c_str())});
+                Push({AgentEvent::Kind::Failed, "无法启动 " + agentName + "：" + WideToUtf8(options_.command.c_str())});
                 continue;
             }
         }
-        // Claude is not shown the screenshots: the message, in the words of the caller's template, names the
-        // files to read. Those are the screenshots themselves, or what prepare made of them.
+        // The agent is not shown the screenshots directly: the message, in the words of the caller's template,
+        // names the files to read. Those are the screenshots themselves, or what prepare made of them.
         const size_t count = request.images.size();
         std::string message = request.prompt;
         if (count) {
             if (options_.messageTemplate.empty()) {
-                Push({AgentEvent::Kind::Failed, "没有消息模板，无法告诉 Claude 去读哪些文件"});
+                Push({AgentEvent::Kind::Failed, "没有消息模板，无法告诉 " + agentName + " 去读哪些文件"});
                 continue;
             }
             std::vector<std::filesystem::path> files = request.images;
@@ -136,23 +170,28 @@ void ClaudeSession::Work() {
             }
             message = FillMessage(options_.messageTemplate, request.prompt, files);
         }
-        const std::string line = UserMessageLine(message);
+        const std::string line = UserMessageLine(message, protocol_);
         {
             std::lock_guard<std::mutex> lk(m_);
             busy_ = true;
             events_.push_back({AgentEvent::Kind::Asked});
         }
         if (!Write(line)) {
-            Push({AgentEvent::Kind::Failed, "无法把请求写给 Claude Code"});
+            Push({AgentEvent::Kind::Failed, "无法把请求写给 " + agentName});
             EndTurn();
         }
     }
     Shutdown();
 }
 
-bool ClaudeSession::Launch() {
+bool AgentSession::Launch() {
     std::error_code ec;
     std::filesystem::create_directories(options_.workDir, ec);
+
+    lastAgyDurationSec_ = 0;
+    lastAgyTotalTokens_ = 0;
+    lastTextStepIndex_ = -1;
+    trailingNewlines_ = 2;
 
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     HANDLE childStdin = nullptr, childStdout = nullptr;
@@ -183,7 +222,8 @@ bool ClaudeSession::Launch() {
     CloseHandle(childStdin);
     CloseHandle(childStdout);
     if (!created) {
-        LOGE("agent: cannot start '%s' (%lu); is Claude Code installed and on PATH?", WideToUtf8(options_.command.c_str()).c_str(), error);
+        LOGE("agent: cannot start '%s' (%lu); is %s installed and on PATH?", WideToUtf8(options_.command.c_str()).c_str(), error,
+             AgentProtocolName(protocol_));
         Shutdown();
         return false;
     }
@@ -196,12 +236,12 @@ bool ClaudeSession::Launch() {
         alive_ = true;
     }
     reader_ = std::thread([this] { ReadOutput(); });
-    LOGI("agent: started %s (pid %lu) in %s", WideToUtf8(options_.command.c_str()).c_str(), started.dwProcessId,
+    LOGI("agent (%s): started %s (pid %lu) in %s", AgentProtocolName(protocol_), WideToUtf8(options_.command.c_str()).c_str(), started.dwProcessId,
          WideToUtf8(options_.workDir.c_str()).c_str());
     return true;
 }
 
-void ClaudeSession::Shutdown() {
+void AgentSession::Shutdown() {
     CloseAndClear(stdinWrite_);
     if (process_ && WaitForSingleObject(process_, kExitWaitMs) != WAIT_OBJECT_0) {
         if (job_) TerminateJobObject(job_, 1);
@@ -215,7 +255,7 @@ void ClaudeSession::Shutdown() {
     CloseAndClear(stdoutRead_);
 }
 
-bool ClaudeSession::Write(const std::string& line) {
+bool AgentSession::Write(const std::string& line) {
     size_t sent = 0;
     while (sent < line.size()) {
         DWORD written = 0;
@@ -225,7 +265,7 @@ bool ClaudeSession::Write(const std::string& line) {
     return true;
 }
 
-void ClaudeSession::ReadOutput() {
+void AgentSession::ReadOutput() {
     SetThreadDescription(GetCurrentThread(), L"CameraVFX agent output");
     std::string pending;
     char buffer[kPipeBytes / 4];
@@ -241,13 +281,13 @@ void ClaudeSession::ReadOutput() {
         std::lock_guard<std::mutex> lk(m_);
         alive_ = false;
         interrupted = std::exchange(busy_, false);
-        if (interrupted) events_.push_back({AgentEvent::Kind::Failed, "Claude Code 进程已退出"});
+        if (interrupted) events_.push_back({AgentEvent::Kind::Failed, std::string(AgentProtocolName(protocol_)) + " 进程已退出"});
     }
     wake_.notify_all();
-    LOGI("agent: Claude Code exited%s", interrupted ? " in the middle of a turn" : "");
+    LOGI("agent (%s): process exited%s", AgentProtocolName(protocol_), interrupted ? " in the middle of a turn" : "");
 }
 
-void ClaudeSession::HandleLine(std::string_view line) {
+void AgentSession::HandleLine(std::string_view line) {
     while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
     if (line.empty()) return;
     const std::optional<Json> parsed = Json::Parse(line);
@@ -256,6 +296,11 @@ void ClaudeSession::HandleLine(std::string_view line) {
         return;
     }
     const Json& m = *parsed;
+    if (protocol_ == AgentProtocol::Antigravity) HandleAntigravityEvent(m);
+    else HandleClaudeEvent(m);
+}
+
+void AgentSession::HandleClaudeEvent(const Json& m) {
     const std::string& type = m["type"].Str();
     if (type == "system" && m["subtype"].Str() == "init") {
         LOGI("agent: session %s, model %s, permission mode %s", m["session_id"].Str().c_str(), m["model"].Str().c_str(),
@@ -272,8 +317,97 @@ void ClaudeSession::HandleLine(std::string_view line) {
         }
     } else if (type == "result") {
         const bool ok = m["subtype"].Str() == "success" && !m["is_error"].Bool();
-        Push({ok ? AgentEvent::Kind::Done : AgentEvent::Kind::Failed, ok ? m["result"].Str() : FailureText(m), m["total_cost_usd"].Num(),
-              m["duration_ms"].Num() / 1000.0});
+        AgentEvent e;
+        e.kind = ok ? AgentEvent::Kind::Done : AgentEvent::Kind::Failed;
+        e.text = ok ? m["result"].Str() : FailureText(m);
+        e.costUsd = m["total_cost_usd"].Num();
+        e.seconds = m["duration_ms"].Num() / 1000.0;
+        e.hasCost = true;
+        Push(std::move(e));
+        EndTurn();
+    }
+}
+
+void AgentSession::HandleAntigravityEvent(const Json& m) {
+    const std::string& event = m["event"].Str();
+    if (event == "init") {
+        const Json& init = m["init"];
+        const std::string& model = init["model"].Str();
+        LOGI("agent (agy): conversation %s, model %s, permission mode %s", m["conversation_id"].Str().c_str(),
+             model.empty() ? "default" : model.c_str(), init["permission_mode"].Str().c_str());
+        Push({AgentEvent::Kind::Started, model});
+    } else if (event == "step_update") {
+        const Json& u = m["step_update"];
+        const std::string& stepType = u["step_type"].Str();
+        const std::string& state = u["state"].Str();
+        const int stepIndex = (int)u["step_index"].Num(-1);
+        if (stepType == "tool") {
+            if (state == "ACTIVE") {
+                std::string tool = u["tool_name"].Str();
+                if (tool.empty()) tool = u["tool_info"]["name"].Str();
+                if (!tool.empty()) Push({AgentEvent::Kind::ToolUse, std::move(tool)});
+            }
+        } else if (stepType == "thinking") {
+            const int tokens = (int)u["usage"]["thinking_tokens"].Num(0);
+            if (state == "DONE") {
+                if (tokens > 0) Push({AgentEvent::Kind::Thinking, {}, 0, 0, 0, tokens});
+                Push({AgentEvent::Kind::Thought, {}});
+            } else {
+                Push({AgentEvent::Kind::Thinking, {}, 0, 0, 0, tokens});
+            }
+        } else if (stepType == "agent_response") {
+            if (!u["thinking_delta"].Str().empty() || !u["thought_delta"].Str().empty()) {
+                Push({AgentEvent::Kind::Thinking, {}, 0, 0, 0, 0});
+            }
+            const std::string& delta = u["text_delta"].Str();
+            if (!delta.empty()) {
+                std::string chunk;
+                if (lastTextStepIndex_ != -1 && lastTextStepIndex_ != stepIndex && trailingNewlines_ < 2)
+                    chunk.assign((size_t)(2 - trailingNewlines_), '\n');
+                chunk += delta;
+                for (char c : delta) {
+                    if (c == '\n') trailingNewlines_ = std::min(2, trailingNewlines_ + 1);
+                    else if (c != '\r') trailingNewlines_ = 0;
+                }
+                lastTextStepIndex_ = stepIndex;
+                Push({AgentEvent::Kind::TextDelta, std::move(chunk)});
+            } else if (state == "DONE") {
+                const int thinkingTokens = (int)u["usage"]["thinking_tokens"].Num(0);
+                if (thinkingTokens > 0 && lastTextStepIndex_ != stepIndex) {
+                    Push({AgentEvent::Kind::Thinking, {}, 0, 0, 0, thinkingTokens});
+                    Push({AgentEvent::Kind::Thought, {}});
+                }
+            }
+        }
+    } else if (event == "result") {
+        const Json& r = m["result"];
+        const std::string& status = r["status"].Str();
+        const std::string& error = r["error"].Str();
+        const bool ok = status == "SUCCESS" && error.empty();
+        const double cumSec = r["duration_seconds"].Num(0);
+        const double turnSec = cumSec >= lastAgyDurationSec_ ? (cumSec - lastAgyDurationSec_) : cumSec;
+        if (cumSec > 0) lastAgyDurationSec_ = cumSec;
+        const int cumTokens = (int)r["usage"]["total_tokens"].Num(0);
+        const int turnTokens = cumTokens >= lastAgyTotalTokens_ ? (cumTokens - lastAgyTotalTokens_) : cumTokens;
+        if (cumTokens > 0) lastAgyTotalTokens_ = cumTokens;
+
+        std::string text;
+        if (ok) {
+            text = r["response"].Str();
+            while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+        } else {
+            text = !error.empty() ? error : !r["finished_reason"].Str().empty() ? r["finished_reason"].Str() : status;
+        }
+        lastTextStepIndex_ = -1;
+        trailingNewlines_ = 2;
+
+        AgentEvent e;
+        e.kind = ok ? AgentEvent::Kind::Done : AgentEvent::Kind::Failed;
+        e.text = std::move(text);
+        e.seconds = turnSec;
+        e.tokens = turnTokens;
+        e.hasCost = false;
+        Push(std::move(e));
         EndTurn();
     }
 }

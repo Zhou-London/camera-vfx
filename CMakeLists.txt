@@ -23,12 +23,12 @@ set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 option(CAMERAVFX_VFX "NVIDIA Maxine frame generation, super resolution and TrueHDR" ON)
 option(CAMERAVFX_TUI "Terminal dashboard (telemetry, settings popup)" ON)
 option(CAMERAVFX_OVERLAY "Controls drawn over the picture, region screenshots" ON)
-option(CAMERAVFX_AGENT "Claude Code answers for screenshots (needs CAMERAVFX_OVERLAY)" ON)
+option(CAMERAVFX_AGENT "AI agent (Claude Code / Antigravity) answers for screenshots (needs CAMERAVFX_OVERLAY)" ON)
 if(CAMERAVFX_AGENT AND NOT CAMERAVFX_OVERLAY)
   message(STATUS "CAMERAVFX_AGENT needs CAMERAVFX_OVERLAY: building without the agent")
   set(CAMERAVFX_AGENT OFF)
 endif()
-option(CAMERAVFX_OCR "Read screenshots with the OXR service and give Claude the text instead of the picture (needs CAMERAVFX_AGENT)" OFF)
+option(CAMERAVFX_OCR "Read screenshots with the OXR service and give the agent the text instead of the picture (needs CAMERAVFX_AGENT)" OFF)
 if(CAMERAVFX_OCR AND NOT CAMERAVFX_AGENT)
   message(STATUS "CAMERAVFX_OCR needs CAMERAVFX_AGENT: building without OCR")
   set(CAMERAVFX_OCR OFF)
@@ -45,7 +45,7 @@ set(cameravfxDefinitions _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE NOMINMAX WIN32
 #   model status, settings and per-frame samples as plain data (header only): what every front end shows and sends
 #   ui    terminal dashboard over the model; knows neither core's pipeline nor vfx
 #   gui   controls drawn over the picture (Direct2D in software); produces overlay frames, knows no pipeline
-#   agent Claude Code as a child process (stream-json), preset prompts and message templates; knows no pipeline and no UI
+#   agent AI CLI (Claude Code / Antigravity) as a child process (stream-json), preset prompts and message templates; knows no pipeline and no UI
 #   ocr   screenshot -> Markdown through the OXR service: its HTTP client (httplib, nlohmann json) and the part
 #         that saves the text and watches the service; knows no pipeline, no UI, no agent
 # gui and agent are optional (CAMERAVFX_OVERLAY, CAMERAVFX_AGENT): switched off, they are not built and core
@@ -139,7 +139,7 @@ endif()
 
 if(CAMERAVFX_AGENT)
   add_library(cameravfx_agent STATIC
-    src/agent/claude_session.cpp
+    src/agent/agent_session.cpp
     src/agent/json.cpp
     src/agent/presets.cpp
   )

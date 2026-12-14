@@ -734,7 +734,12 @@ void Model::InfoRows(int iw, Elements& rows) const {
         info("音频", v);
     }
     if (!status_.screenshotDir.empty()) info("截图", {Plain(std::to_string(status_.screenshots)), Muted(" 张 · "), Plain(status_.screenshotDir)});
-    if (!status_.assistant.empty()) info("Claude", {Plain(status_.assistant)});
+    if (!status_.assistant.empty()) {
+        Spans v;
+        if (!status_.assistantName.empty()) v += {Plain(status_.assistantName), Muted(" · ")};
+        v.push_back(Plain(status_.assistant));
+        info("AI", v);
+    }
     if (!status_.ocr.empty()) info("OCR", {Plain(status_.ocr)});
     info("配置", {Plain(status_.configPath.empty() ? "-" : status_.configPath)});
 }
@@ -867,7 +872,8 @@ Element Model::CompactStatus(int W, int h) const {
     rows.push_back(Line({Plain(" "), Muted("输出 "), Plain(FormatNumber(status_.outFps, 1)), Muted(" fps")}, W));
     rows.push_back(Line({Plain(" "), Muted("声音 "), Plain(!status_.audioEnabled ? "-" : status_.audioMuted ? "静音" : std::format("{:.0f}%", status_.audioVolume * 100))}, W));
     if (!status_.screenshotDir.empty()) rows.push_back(Line({Plain(" "), Muted("截图 "), Plain(std::to_string(status_.screenshots)), Muted(" 张")}, W));
-    if (!status_.assistant.empty()) rows.push_back(Line({Plain(" "), Muted("Claude "), Plain(status_.assistant)}, W));
+    if (!status_.assistant.empty())
+        rows.push_back(Line({Plain(" "), Muted(status_.assistantName.empty() ? "AI " : status_.assistantName + " "), Plain(status_.assistant)}, W));
     if (!status_.ocr.empty()) rows.push_back(Line({Plain(" "), Muted("OCR "), Plain(status_.ocr)}, W));
     while ((int)rows.size() < h) rows.push_back(Line({}, W));
     return ClipRows(std::move(rows), h);

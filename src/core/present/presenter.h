@@ -20,6 +20,8 @@ struct MouseEvent {
     bool right = false;
     int wheel = 0;
 };
+
+enum class CursorShape : uint8_t { None, Arrow, Cross, Move, SizeWE, SizeNS, SizeNWSE, SizeNESW };
 #endif
 
 class Presenter {
@@ -43,7 +45,8 @@ public:
     int PopKey() { return std::exchange(key_, 0); }
 #if CAMERAVFX_OVERLAY
     bool PopMouse(MouseEvent& e);
-    void SetCursorVisible(bool visible);
+    void SetCursorVisible(bool visible) { SetCursorShape(visible ? CursorShape::Arrow : CursorShape::None); }
+    void SetCursorShape(CursorShape shape);
 #endif
 
 private:
@@ -68,7 +71,8 @@ private:
     int key_ = 0;
 #if CAMERAVFX_OVERLAY
     std::deque<MouseEvent> mouse_;
-    bool cursorVisible_ = false;
+    CursorShape cursorShape_ = CursorShape::None;
+    bool mouseCaptured_ = false;
 #endif
 };
 

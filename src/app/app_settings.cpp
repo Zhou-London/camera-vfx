@@ -358,6 +358,12 @@ void App::SaveSettings() {
     std::vector<std::string> keys;
     for (const SettingItem& item : menu_.items)
         if (item.saved) keys.push_back(SettingName(item.id));
+#if CAMERAVFX_OVERLAY
+    if (guiOn_) {
+        keys.push_back("overlay-opacity");
+        keys.push_back("overlay-font-scale");
+    }
+#endif
     if (SaveOptions(options_, keys)) LOGI("settings saved to %s", options_.config.c_str());
     else LOGE("settings: cannot write %s", options_.config.c_str());
 }

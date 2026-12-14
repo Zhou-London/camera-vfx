@@ -362,6 +362,24 @@ Codec KeyScriptCodec() {
             }};
 }
 
+Codec AgentBackendCodec() {
+    return {[](Target t, std::string_view v) {
+                const std::string s = Lower(Trim(v));
+                if (s == "claude" || s == "claude-code") {
+                    t.options.agentBackend = AgentBackend::Claude;
+                    return true;
+                }
+                if (s == "antigravity" || s == "agy") {
+                    t.options.agentBackend = AgentBackend::Antigravity;
+                    return true;
+                }
+                return false;
+            },
+            [](const Options& o) {
+                return std::string(o.agentBackend == AgentBackend::Antigravity ? "antigravity" : "claude");
+            }};
+}
+
 auto CaptureFormat = [](auto& o) -> auto& { return o.capture.format; };
 auto ColorMatrixField = [](auto& o) -> auto& { return o.color.matrix; };
 auto ColorRangeField = [](auto& o) -> auto& { return o.color.fullRange; };
@@ -381,7 +399,7 @@ constexpr const char* kFrameGeneration = "frame generation";
 constexpr const char* kSuperResolution = "super resolution / HDR";
 constexpr const char* kAudio = "audio";
 constexpr const char* kPacing = "pacing / display";
-constexpr const char* kAssist = "screenshots / Claude";
+constexpr const char* kAssist = "screenshots / AI";
 constexpr const char* kLogging = "logging / measurement";
 
 const std::vector<OptionDef>& Table() {
@@ -467,16 +485,21 @@ const std::vector<OptionDef>& Table() {
         {"monitor", "N", kPacing, "display index from --list: the displays connected to the chosen GPU come first, then those on the other GPUs",
          Integer(&Options::monitor, 0, 16)},
 
-        {"gui", kNoneArg, kAssist, "controls over the picture: toolbar, screenshot selection, the panel with Claude's answers", Switch(&Options::gui)},
+        {"gui", kNoneArg, kAssist, "controls over the picture: toolbar, screenshot selection, the floating AI answer panel", Switch(&Options::gui)},
+        {"overlay-opacity", "FRACTION", kAssist, "initial opacity of the overlay answer panel", Number(&Options::overlayOpacity, 0.2, 1.0)},
+        {"overlay-font-scale", "SCALE", kAssist, "initial font size scale of the overlay answer panel", Number(&Options::overlayFontScale, 0.7, 1.8)},
         {"screenshot-dir", "DIR", kAssist, "where screenshots go, one folder per day (empty: screenshots next to CameraVFX.exe)", Text(&Options::screenshotDir)},
-        {"agent", kNoneArg, kAssist, "offer the preset prompts that send a screenshot to Claude Code", Switch(&Options::agent)},
+        {"agent", kNoneArg, kAssist, "offer the preset prompts that send a screenshot to Claude Code or Antigravity", Switch(&Options::agent)},
+        {"agent-backend", "claude|antigravity", kAssist, "AI CLI backend to use (also accepts agy; configured in CameraVFX.ini or on the command line)", AgentBackendCodec()},
         {"agent-command", "COMMAND", kAssist, "command line that starts Claude Code speaking stream-json on stdin / stdout; it runs in the screenshot folder",
          Text(&Options::agentCommand)},
+        {"agy-command", "COMMAND", kAssist, "command line that starts Antigravity (agy) speaking stream-json on stdin / stdout; it runs in the screenshot folder",
+         Text(&Options::agyCommand)},
         {"prompts", "DIR", kAssist,
          "folder of preset prompts, one .md or .txt file each: the file name is the button, a leading number sets the order (empty: prompts next to CameraVFX.exe)",
          Text(&Options::prompts)},
         {"ocr", kNoneArg, kAssist,
-         "read each screenshot with the OXR service and give Claude the Markdown, saved next to the screenshot, instead of the picture (only in a build with OCR)",
+         "read each screenshot with the OXR service and give the agent the Markdown, saved next to the screenshot, instead of the picture (only in a build with OCR)",
          Switch(&Options::ocr)},
         {"ocr-url", "URL", kAssist, "base URL of the OXR service, plain http", Text(&Options::ocrUrl)},
         {"ocr-timeout", "SEC", kAssist, "longest wait for the OXR service to read one screenshot", Number(&Options::ocrTimeoutSec, 1, 600)},
@@ -682,7 +705,7 @@ void PrintUsage() {
                                                              {"h", "hide or show the controls"},
 #endif
 #if CAMERAVFX_AGENT
-                                                             {"tab", "Claude panel"},
+                                                             {"tab", "AI panel"},
 #endif
                                                              {"esc", "quit"}};
     const Options defaults;

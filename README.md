@@ -56,7 +56,7 @@ build\Release\CameraVFX.exe
 | 预设 | 用途 | 有 | 没有 | 输出 |
 |---|---|---|---|---|
 | `game` | 打游戏 | 补帧 / 超分 / HDR、终端表盘（延迟版面） | 画面控件、截图、Claude | `build-game\Release\CameraVFX.exe` |
-| `office` | 办公 | 画面控件、截图、OCR、Claude、终端表盘（状态版面） | 补帧 / 超分 / HDR（不需要 NVIDIA 运行时） | `build-office\Release\CameraVFX.exe` |
+| `office` | 办公 | 画面控件（可拖动/缩放/调透明度）、截图、OCR、Claude / Antigravity、终端表盘（状态版面） | 补帧 / 超分 / HDR（不需要 NVIDIA 运行时） | `build-office\Release\CameraVFX.exe` |
 
 ```powershell
 cmake --preset game
@@ -109,7 +109,11 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 | `mode` | `auto` `vrr` `fixed` `passthrough`（`auto`） | 出帧方式；`auto` 探测显示器是否 VRR |
 | `gpu` | `auto`、名字片段或序号（`auto`） | 用哪块显卡渲染和跑补帧 / 超分 / HDR，见 `--list`；`auto` 取性能最高的那块。显示器可以接在另一块显卡上 |
 | `monitor` | 序号（`0`） | 输出到哪个显示器，见 `--list`：先排所选显卡自己接的显示器，再排其他显卡接的 |
-| `agent-command` | 命令行（`claude -p …`，见"截图与 Claude"） | 启动 Claude Code 子进程的命令 |
+| `agent-backend` | `antigravity` `claude`（`antigravity`） | 当前 AI 后端（也接受 `agy`），在 `CameraVFX.ini` 或命令行中配置 |
+| `agent-command` | 命令行（`claude -p …`，见"截图与 AI"） | 启动 Claude Code 子进程的命令 |
+| `agy-command` | 命令行（`agy --input-format stream-json …`） | 启动 Antigravity（`agy`）子进程的命令 |
+| `overlay-opacity` | `0.2..1.0`（`0.88`） | 叠加层回答面板的初始透明度 |
+| `overlay-font-scale` | `0.7..1.8`（`1.0`） | 叠加层回答面板的初始字号缩放 |
 | `ui` | `auto` `tui` `plain`（`auto`） | 终端表盘或纯文本日志；不是交互式控制台（输出被重定向）时 `tui` 也用纯文本 |
 | `log` | `auto` `off` 或文件路径（`auto`） | 日志文件；`auto` 每次运行写到 exe 旁边的 `logs\CameraVFX-日期-时间.log`，只保留最新 30 个 |
 | `report` | 秒数（`2`） | 状态行间隔：纯文本模式打印到控制台，表盘模式只写进日志文件；`0` = 只在退出时 |
@@ -149,22 +153,26 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 
 切换格式、分辨率或模型档位时先暂停：画面停在变暗的最后一帧上显示加载进度，加载完再继续。`ui = plain` 时没有弹窗，可用 `--key-script 10:fg-quality=medium,30:esc` 按时间改设置。
 
-## 截图与 Claude
+## 截图与 AI（Claude / Antigravity）
 
-画面上的控件按电视来设计：用鼠标、触屏或手柄就能完成全部操作，不需要键盘。动一下鼠标、点一下屏幕或按一下手柄，左上角出现工具条（截图 / Claude / 新对话 / 隐藏），5 秒没有操作自动隐藏。`--no-gui` 关掉全部画面控件。
+画面上的控件优先支持纯鼠标操作（也兼容触屏和手柄），不需要键盘。画面上常驻一个可拖动的悬浮小圆点（静置自动淡化，有暂存截图时显示张数）：点击一次在旁侧展开快捷控件（截图 / Agent / 新对话 / 清空暂存），再点一次收起；收起控件栏不会关闭已经打开的 Agent 对话窗口。`--no-gui` 关掉全部画面控件。
 
 | 操作 | 鼠标 / 触屏 | 手柄（XInput） | 键盘（可选） |
 |---|---|---|---|
-| 打开 / 关闭 Claude 面板 | 点"Claude"，面板右上角 ✕ | Menu 键，B 关闭 | Tab |
+| 展开 / 收起快捷控件 | 点击悬浮小圆点（拖动可移动位置，靠右自动向左展开） | Y | h |
+| 打开 / 关闭 Agent 窗口 | 点控件栏「Agent」，或点窗口右上角 ✕ 手动关闭 | Menu 键，B 关闭 | Tab |
+| 移动 / 缩放叠加层窗口 | 拖动标题栏移动；拖动四边、四角或右下角手柄缩放；点 ↺ 恢复默认位置 | | |
+| 调整叠加层透明度 | 拖动或点击标题栏透明度滑块，或在滑块上滚动滚轮（20%–100%） | | |
+| 调整对话窗口字号 | 点标题栏 `A−` / `A+`，或在字号按钮上滚动滚轮（70%–180%） | | |
+| 折叠 / 展开底部选项 | 点对话窗口底部的 `▾` / `▴` 按钮 | 方向键选中，A | |
 | 用预设提问（全画面） | 点面板底部的预设按钮 | 方向键选中，A | |
-| 截图选区 | 点"截图"，拖出区域，或点"全画面" | X，左摇杆移动选区、右摇杆改大小，A 确认 | c，Enter 取全画面 |
-| 选区后的菜单 | 点"仅保存"、某个预设、"暂存，继续截"或"取消" | 方向键选中，A | 0 仅保存，1–9 预设，a 暂存 |
-| 清空暂存的截图 | 点工具条上的"清空 N 张" | 方向键选中，A | |
+| 截图选区 | 点「截图」，拖出区域，或点「全画面」 | X，左摇杆移动选区、右摇杆改大小，A 确认 | c，Enter 取全画面 |
+| 选区后的菜单 | 点「仅保存」、某个预设、「暂存」或「取消」 | 方向键选中，A | 0 仅保存，1–9 预设，a 暂存 |
+| 清空暂存的截图 | 点控件栏「清空 N 张」 | 方向键选中，A | |
 | 翻看回答 | 在面板里上下拖动，或滚轮 | 右摇杆 | |
-| 取消 / 返回 | 点"取消"，或右键 | B | Esc |
-| 隐藏 / 显示全部控件 | 点"隐藏"；隐藏后点"显示控件" | Y | h |
+| 取消 / 返回 | 点「取消」，或右键 | B | Esc |
 
-* **隐藏**：隐藏后工具条、Claude 面板和提示都不再出现，画面保持干净；动一下鼠标或手柄时左上角只出现一个"显示控件"按钮，点它恢复原样（面板里的内容还在）。隐藏期间到达的回答不会丢。
+* **悬浮小圆点**：收起时只占画面一角的小圆点，5 秒无操作自动淡化不遮视线；拖动小圆点可放到任意位置，点一次展开控件、再点一次隐藏控件。隐藏控件不会影响已打开的 Agent 窗口，窗口需手动点右上角 ✕ 关闭。
 * **预设 Prompt**：exe 旁的 `prompts\` 文件夹（`prompts` 可以指定别的文件夹），里面每个 `.md` 或 `.txt` 文件就是一个按钮，最多 9 个，改完重启生效。
   * 文件名是按钮上的名称，开头的数字只决定顺序、不显示：`1 讲解画面.md` 的按钮是"讲解画面"。
   * 文件内容整个就是这个预设的 Prompt，没有任何语法。
@@ -181,9 +189,9 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
   * 工具条上的"清空 N 张"显示已暂存的张数，点它放弃暂存（文件还在）；"新对话"也会清空。最多暂存 9 张。
   * 有暂存时，面板底部的预设按钮不再截全画面，而是直接用暂存的几张提问。* **回答**：显示在右侧面板里，按 Markdown 排版（标题、粗体 / 斜体、行内代码、代码块、列表、引用、分隔线、链接文字；表格按行显示，不对齐列）。
 * **保存位置**：exe 旁的 `screenshots\年-月-日\时分秒-毫秒.png`，`screenshot-dir` 可以改。存的是 VFX 之前的源画面，不含画面上的控件。
-* **Claude**：需要本机装好并登录 [Claude Code](https://code.claude.com/docs/en/setup)（`claude` 在 PATH 里）。第一次提问时启动子进程；同一会话里连续提问会带着上下文，"新对话"重新开始。`--no-agent` 只保留截图。
-* **等待时的状态行**：回答还没出来时，标题下面有一行状态，写着 Claude 正在做什么、已经等了几秒，思考时还有它自己估计的思考量，例如 `思考中… · 12 s · 约 273 tokens`；Claude Code 报告想完了之后是 `思考完毕，输出中… · 21 s`（它有时到回答出来才报告，那就一直是"思考中…"，只有秒数在走）。这一行原地改写，每秒最多一次，不会往面板里堆内容。
-* 子进程命令由 `agent-command` 决定，默认 `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto`，在截图目录里运行。仓库的 `CameraVFX.ini` 里 `[screenshots / Claude]` 下写着这一行，直接改它就行；想换模型或限制工具就在末尾加参数，例如 `--model haiku` 或 `--tools "Read,WebSearch,WebFetch"`。程序路径里有空格时只给路径加双引号：`agent-command = "C:\Program Files\Claude\claude.exe" -p …`。
+* **AI 后端（Claude Code / Antigravity）**：支持使用本机装好并登录的 [Claude Code](https://code.claude.com/docs/en/setup)（`claude`）或 Antigravity CLI（`agy`），在 `CameraVFX.ini` 中通过 `agent-backend` 选择。第一次提问时启动对应子进程；同一会话里连续提问会带着上下文，"新对话"重新开始。`--no-agent` 只保留截图。
+* **等待时的状态行**：回答还没出来时，标题下面有一行状态，写着当前正在做什么、已经等了几秒（思考时还会显示估计的思考 token 数）；Antigravity 的回答支持流式实时输出。这一行原地改写，每秒最多一次，不会往面板里堆内容。
+* **命令行配置**：`agent-backend` 在配置文件或命令行中指定后端（`claude` 或 `antigravity`）；Claude Code 命令由 `agent-command` 决定，默认 `claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode auto`；Antigravity 命令由 `agy-command` 决定，默认 `agy --input-format stream-json --output-format stream-json --dangerously-skip-permissions`，两者都在截图目录里运行。想换模型可在命令末尾加 `--model <模型名>`；程序路径里有空格时只给路径加双引号。
 
 注意两点：auto 权限模式下 Claude Code 可以自行使用工具（执行命令、读写文件、联网），而发给它的截图内容来自屏幕，画面里的文字有可能被它当成指令；每次提问按你 Claude Code 的默认模型计费，面板里每条回答下面写着耗时和费用。
 
@@ -195,7 +203,11 @@ nvvfx_runtime\      VFX 运行时和它的许可证（licenses\）
 * **保存**：识别结果存在截图旁边，同名的 `.md`，例如 `175426-170.png` 对应 `175426-170.md`，每张截图一个。只有提问时才识别，"仅保存"和还在暂存的截图不识别。
 * **几张一起**：一次提问带几张截图时，它们同时发给服务，模型把它们合成一批来算，所以三张用的时间和一张差不多，而不是三倍。
 * **识别不出来时**：截图里没有文字，或者服务连不上，这一次提问直接失败，面板里写明原因，不会改成让它读图片。几张里只有个别读不出来时跳过那几张并提示一次，其余照常提问。
-* **服务**：由 `tools/deploy_oxr_wsl.sh` 部署在 WSL2 的 Docker 里（`wsl -d Ubuntu-24.04 -- bash -l /mnt/c/.../tools/deploy_oxr_wsl.sh`）（需要 NVIDIA 显卡，权重约 3.2 GB，占 8–10 GB 显存），默认地址 `http://127.0.0.1:8000/v1`。重启电脑或 WSL 之后要先 `wsl -- docker start oxr`，模型加载一两分钟。程序每 10 秒探测一次，状态显示在表盘的"OCR"一行；连不上和重新连上时画面上各提示一次。
+* **服务**：由 `tools/deploy_oxr_wsl.sh` 部署在 WSL2 的 Docker 里（`wsl -d Ubuntu-24.04 -- bash -l /mnt/c/.../tools/deploy_oxr_wsl.sh`）（需要 NVIDIA 显卡，权重约 3.2 GB，占 8–10 GB 显存），默认地址 `http://127.0.0.1:8000/v1`。重启电脑或 WSL 后可用以下脚本一键拉起 / 停止（模型加载约 1–2 分钟）：
+  * 双击 `tools\start-office.cmd`：后台拉起 OXR 并立即启动 Office 版 `CameraVFX.exe`（加载完成后画面自动提示“OCR 服务已连上”）。
+  * 双击 `tools\start-oxr.cmd` / `tools\stop-oxr.cmd`：单独拉起 OXR（等待至就绪）或停止容器释放显存。
+  * 命令行：`powershell -ExecutionPolicy Bypass -File tools\oxr.ps1 [start|stop|restart|status|logs] [-NoWait]`。
+  * 程序每 10 秒探测一次，状态显示在表盘的"OCR"一行；连不上和重新连上时画面上各提示一次。
 * **耗时**：1080p 的整屏密集文字一张 1.3–2.4 秒，文字少的画面 0.1–0.4 秒（RTX 5090），之后才开始等 Claude。整屏文字 3 张一起约 3.0 秒（逐张要 7.1 秒），6 张一起约 3.6 秒（逐张 14.1 秒）。
 
 | 键 | 取值（默认） | 说明 |

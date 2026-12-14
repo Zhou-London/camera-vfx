@@ -55,11 +55,12 @@ bool SavePng(const std::wstring& path, std::vector<BYTE> bgra) {
 }
 
 bool Point(const std::string& arg, int& x, int& y) { return sscanf(arg.c_str(), "%d,%d", &x, &y) == 2; }
+bool DragArgs(const std::string& arg, int& x1, int& y1, int& x2, int& y2) { return sscanf(arg.c_str(), "%d,%d,%d,%d", &x1, &y1, &x2, &y2) == 4; }
 
 int Usage() {
     fprintf(stderr, "usage: overlay_demo OUT.png STEP...\n"
-                    "  steps, applied in order to a 1920x1080 overlay: move:X,Y  click:X,Y  down:X,Y  up:X,Y  key:c|h|tab|esc|enter|a|0-9\n"
-                    "         pad:capture|panel|hide|accept|back|up|down|left|right  answer:TITLE=MARKDOWN  toast:TEXT  held:COUNT\n");
+                    "  steps, applied in order to a 1920x1080 overlay: move:X,Y  click:X,Y  down:X,Y  up:X,Y  drag:X1,Y1,X2,Y2  key:c|h|tab|esc|enter|a|0-9\n"
+                    "         pad:capture|panel|hide|accept|back|up|down|left|right  answer:TITLE=MARKDOWN  toast:TEXT  held:COUNT  agent:NAME  opacity:FLOAT  font:FLOAT  presets:on|off\n");
     return 2;
 }
 
@@ -80,13 +81,26 @@ int wmain(int argc, wchar_t** argv) {
             const std::string step = WideToUtf8(argv[i]);
             const size_t colon = step.find(':');
             const std::string verb = step.substr(0, colon), arg = colon == std::string::npos ? "" : step.substr(colon + 1);
-            int x = 0, y = 0;
+            int x = 0, y = 0, x2 = 0, y2 = 0;
             if (verb == "move" && Point(arg, x, y)) {
                 mouse(UiMouse::Kind::Move, x, y);
             } else if ((verb == "click" || verb == "down" || verb == "up") && Point(arg, x, y)) {
                 if (verb != "up") mouse(UiMouse::Kind::Move, x, y);
                 if (verb != "up") mouse(UiMouse::Kind::Down, x, y);
                 if (verb != "down") mouse(UiMouse::Kind::Up, x, y);
+            } else if (verb == "drag" && DragArgs(arg, x, y, x2, y2)) {
+                mouse(UiMouse::Kind::Move, x, y);
+                mouse(UiMouse::Kind::Down, x, y);
+                mouse(UiMouse::Kind::Move, x2, y2);
+                mouse(UiMouse::Kind::Up, x2, y2);
+            } else if (verb == "agent") {
+                ui.SetAgentName(arg);
+            } else if (verb == "opacity") {
+                ui.SetPanelOpacity((float)atof(arg.c_str()));
+            } else if (verb == "font") {
+                ui.SetFontScale((float)atof(arg.c_str()));
+            } else if (verb == "presets") {
+                ui.SetPresetsOpen(arg != "off" && arg != "0" && arg != "false");
             } else if (verb == "key") {
                 const int vk = arg == "tab" ? VK_TAB : arg == "esc" ? VK_ESCAPE : arg == "enter" ? VK_RETURN : arg.empty() ? 0 : toupper((unsigned char)arg[0]);
                 ui.OnKey(vk);

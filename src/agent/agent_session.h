@@ -6,10 +6,18 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 namespace cameravfx {
+
+class Json;
+
+enum class AgentProtocol { Auto, Claude, Antigravity };
+
+AgentProtocol ResolveAgentProtocol(AgentProtocol requested, std::wstring_view command);
+const char* AgentProtocolName(AgentProtocol protocol);
 
 // The file the agent is to read for one screenshot. With an error there is none and the screenshot is left out.
 struct ShotFile {
@@ -27,36 +35,39 @@ struct AgentOptions {
     // instead of the screenshots themselves, one ShotFile per screenshot in their order. It runs on the session's
     // own thread and may take its time.
     std::function<std::vector<ShotFile>(const std::vector<std::filesystem::path>&)> prepare;
+    AgentProtocol protocol = AgentProtocol::Auto;
 };
 
 struct AgentEvent {
-    enum class Kind { Started, Reading, Skipped, Asked, Thinking, Thought, ToolUse, Text, Done, Failed };
+    enum class Kind { Started, Reading, Skipped, Asked, Thinking, Thought, ToolUse, Text, TextDelta, Done, Failed };
     Kind kind = Kind::Started;
     std::string text;
     double costUsd = 0;
     double seconds = 0;
     int images = 0;
-    // Thinking: how many tokens Claude has thought since the Thinking before, by its own estimate while it is
-    // still at it. Thought says that it is through with it; what it writes next comes in one piece, later.
+    // Thinking: how many tokens the agent has thought since the Thinking before, by its own estimate while it is
+    // still at it. Done (when !hasCost): total tokens consumed by the turn if reported.
     int tokens = 0;
+    bool hasCost = false;
 };
 
-// One Claude Code conversation in a child process, spoken to in stream-json lines over its stdin / stdout.
-// The process starts with the first Ask and lives until Reset or destruction; every call returns at once.
-// A request is a prompt and screenshots. The agent is not shown them: it is told, in the words of the message
-// template, which files to read. A screenshot without a file is left out (Skipped); when none is left the turn
-// fails. A request without screenshots is the prompt as it is.
-class ClaudeSession {
+// One AI CLI conversation (Claude Code or Antigravity agy) in a child process, spoken to in stream-json lines
+// over its stdin / stdout. The process starts with the first Ask and lives until Reset or destruction; every call
+// returns at once. A request is a prompt and screenshots. The agent is not shown them: it is told, in the words
+// of the message template, which files to read. A screenshot without a file is left out (Skipped); when none is
+// left the turn fails. A request without screenshots is the prompt as it is.
+class AgentSession {
 public:
-    explicit ClaudeSession(AgentOptions options);
-    ~ClaudeSession();
-    ClaudeSession(const ClaudeSession&) = delete;
-    ClaudeSession& operator=(const ClaudeSession&) = delete;
+    explicit AgentSession(AgentOptions options);
+    ~AgentSession();
+    AgentSession(const AgentSession&) = delete;
+    AgentSession& operator=(const AgentSession&) = delete;
 
     // The images belong to one question, in the order they were taken; none makes it a plain question.
     void Ask(std::string prompt, std::vector<std::filesystem::path> images);
     void Reset();
     bool PopEvent(AgentEvent& event);
+    AgentProtocol Protocol() const { return protocol_; }
 
 private:
     struct Request {
@@ -70,10 +81,13 @@ private:
     bool Write(const std::string& line);
     void ReadOutput();
     void HandleLine(std::string_view line);
+    void HandleClaudeEvent(const Json& m);
+    void HandleAntigravityEvent(const Json& m);
     void Push(AgentEvent event);
     void EndTurn();
 
     const AgentOptions options_;
+    const AgentProtocol protocol_;
     std::mutex m_;
     std::condition_variable wake_;
     std::deque<Request> requests_;
@@ -82,6 +96,12 @@ private:
     bool reset_ = false;
     bool quit_ = false;
     bool alive_ = false;
+
+    // Antigravity stream-json tracks cumulative duration & tokens across turns in one conversation.
+    double lastAgyDurationSec_ = 0;
+    int lastAgyTotalTokens_ = 0;
+    int lastTextStepIndex_ = -1;
+    int trailingNewlines_ = 2;
 
     HANDLE process_ = nullptr;
     HANDLE job_ = nullptr;
@@ -92,6 +112,6 @@ private:
 };
 
 // One stream-json line: a user message that is this text and nothing else.
-std::string UserMessageLine(const std::string& text);
+std::string UserMessageLine(const std::string& text, AgentProtocol protocol = AgentProtocol::Claude);
 
 }

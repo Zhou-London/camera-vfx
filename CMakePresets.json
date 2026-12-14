@@ -26,7 +26,7 @@
     },
     {
       "name": "office",
-      "displayName": "Office: on-picture controls, screenshots read by OCR and Claude, no VFX",
+      "displayName": "Office: on-picture controls, screenshots read by OCR and Claude/Antigravity, no VFX",
       "inherits": "default",
       "binaryDir": "${sourceDir}/build-office",
       "cacheVariables": {
